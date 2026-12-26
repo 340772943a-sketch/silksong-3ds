@@ -788,10 +788,22 @@ typedef struct {
 } Player;
 
 typedef enum { EK_FLY = 0, EK_CRAWLER = 1, EK_BOSS = 2 } EnemyKind;
+typedef enum {
+    AI_CRAWL_PATROL = 0,
+    AI_CRAWL_HOPPER = 1,
+    AI_CRAWL_WARRIOR = 2,
+    AI_CRAWL_RANGED = 3,
+    AI_CRAWL_STATIC = 4,
+    AI_FLY_DRILL = 5,
+    AI_FLY_SHOOT = 6,
+    AI_FLY_SWOOP = 7
+} EnemyAIStyle;
+
 typedef enum { ES_GONE = 0, ES_ALIVE = 1, ES_DYING_AIR = 2, ES_DEAD_LAND = 3, ES_BOSS_DYING = 4 } EnemyLife;
 typedef struct {
     EnemyLife life;
     EnemyKind kind;
+    EnemyAIStyle aiStyle;
     int bossType, bossPhase, stunsTriggered;
     float x, y, vx, vy, homeX, homeY, baseY, minX, maxX;
     int hp, maxHp, geoDrop, shardDrop, facing, state, lastSwing, nextStunHp;
@@ -799,6 +811,52 @@ typedef struct {
     bool aggro;
     char name[48];
 } Enemy;
+
+#define MAX_ESHOTS 12
+typedef struct {
+    bool active;
+    float x, y, vx, vy, grav, life;
+} EnemyShot;
+static EnemyShot g_eshots[MAX_ESHOTS];
+
+static void spawn_eshot(float x, float y, float vx, float vy, float grav) {
+    for (int i = 0; i < MAX_ESHOTS; i++) {
+        if (!g_eshots[i].active) {
+            g_eshots[i].active = true;
+            g_eshots[i].x = x; g_eshots[i].y = y;
+            g_eshots[i].vx = vx; g_eshots[i].vy = vy;
+            g_eshots[i].grav = grav;
+            g_eshots[i].life = 2.6f;
+            return;
+        }
+    }
+}
+
+static EnemyAIStyle classify_enemy_ai(const char *nm, EnemyKind kind) {
+    if (!nm) return (kind == EK_FLY) ? AI_FLY_SWOOP : AI_CRAWL_PATROL;
+    if (kind == EK_FLY) {
+        if (strstr(nm, "MossBone_Fly") || strstr(nm, "Mossbone_Fly") || strstr(nm, "Drill"))
+            return AI_FLY_DRILL;
+        if (strstr(nm, "Spitter") || strstr(nm, "Aspid") || strstr(nm, "Bomber") ||
+            strstr(nm, "Throw") || strstr(nm, "Hunter_Fly") || strstr(nm, "Dock_Flyer") ||
+            strstr(nm, "Drifter") || strstr(nm, "Automaton_01") || strstr(nm, "Cannon"))
+            return AI_FLY_SHOOT;
+        return AI_FLY_SWOOP;
+    }
+    if (strstr(nm, "Barnacle") || strstr(nm, "Turret"))
+        return AI_CRAWL_STATIC;
+    if (strstr(nm, "Spitter") || strstr(nm, "Cannon") || strstr(nm, "Hookshot") ||
+        strstr(nm, "Throw") || strstr(nm, "Bomber") || strstr(nm, "Slinger"))
+        return AI_CRAWL_RANGED;
+    if (strstr(nm, "Hopper") || strstr(nm, "Mite") || strstr(nm, "Pilgrim_01") ||
+        strstr(nm, "Blade_Spider") || strstr(nm, "Pouncer") || strstr(nm, "Flea") || strstr(nm, "Scuttler"))
+        return AI_CRAWL_HOPPER;
+    if (strstr(nm, "Bone_Hunter") || strstr(nm, "Song_Reed") || strstr(nm, "Dock_Worker") ||
+        strstr(nm, "Pilgrim_02") || strstr(nm, "Pilgrim_03") || strstr(nm, "Song_Pilgrim") ||
+        strstr(nm, "Pirate") || strstr(nm, "Scholar") || strstr(nm, "Sentry") || strstr(nm, "Shield"))
+        return AI_CRAWL_WARRIOR;
+    return AI_CRAWL_PATROL;
+}
 
 static bool  g_arenaLocked = false;
 static float g_arenaMinX = 0.0f, g_arenaMaxX = 0.0f, g_arenaFloorY = 0.0f;
@@ -1104,6 +1162,7 @@ static void spawn_enemies_for_room(const char *id) {
                 e->x = e->homeX = fx; e->y = e->homeY = fy; e->vx = 2.5f;
                 e->minX = fmaxf(2.0f, fx - 12.0f); e->maxX = fminf((float)R.w - 2.0f, fx + 12.0f);
                 e->hp = e->maxHp = hp; e->geoDrop = geo; e->shardDrop = sh; e->facing = -1;
+                e->aiStyle = classify_enemy_ai(enm, EK_FLY);
                 snprintf(e->name, sizeof e->name, "%s", enm);
             } else {
                 int ix = (int)floorf(ex), iy = (int)floorf(ey);
@@ -1125,6 +1184,7 @@ static void spawn_enemies_for_room(const char *id) {
                 e->x = e->homeX = cx; e->y = e->homeY = (float)iy + 0.55f; e->vx = 2.6f;
                 e->minX = 2.0f; e->maxX = (float)R.w - 2.0f;
                 e->hp = e->maxHp = hp; e->geoDrop = geo; e->shardDrop = sh; e->facing = 1;
+                e->aiStyle = classify_enemy_ai(enm, EK_CRAWLER);
                 snprintf(e->name, sizeof e->name, "%s", enm);
             }
         }
@@ -1227,6 +1287,7 @@ static void enter_room_gate(const char *id, const char *entryGate) {
     g_gateCd = 0.85f;
     g_arenaLocked = false;
     memset(g_bossRocks, 0, sizeof g_bossRocks);
+    memset(g_eshots, 0, sizeof g_eshots);
     g_bossMoveCycle = 0;
     spawn_enemies_for_room(id);
     play_room_bgm(id);
@@ -1249,6 +1310,7 @@ static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     g_gateCd = 0.85f;
     g_arenaLocked = false;
     memset(g_bossRocks, 0, sizeof g_bossRocks);
+    memset(g_eshots, 0, sizeof g_eshots);
     g_bossMoveCycle = 0;
     spawn_enemies_for_room(id);
     play_room_bgm(id);
@@ -2098,8 +2160,7 @@ static void update_enemies(float dt) {
         float dist = sqrtf(dx * dx + dy * dy);
 
         if (e->kind == EK_FLY) {
-            /* Authentic Silksong MossBone Fly PlayMakerFSM:
-               0=Idle, 1=Get Above, 2=Attack Antic, 3=Drill, 4=Drill Recover */
+            /* Authentic Silksong Flying AI: AI_FLY_DRILL (Mossmir) / AI_FLY_SHOOT (Ranged) / AI_FLY_SWOOP (Swooper) */
             if (dist < 13.5f) e->aggro = true;
             else if (dist > 22.0f) { e->aggro = false; e->state = 0; }
             e->timer -= dt;
@@ -2111,8 +2172,68 @@ static void update_enemies(float dt) {
                 float ny = e->y + (e->homeY + sinf(e->animT * 3.0f + i) * 0.9f - e->y) * dt * 2.5f;
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
                 e->facing = (e->vx >= 0) ? 1 : -1;
+            } else if (e->aiStyle == AI_FLY_SHOOT) {
+                float idealD = 6.8f;
+                float tx = px + (e->x >= px ? idealD : -idealD);
+                float ty = py + 3.0f + sinf(e->animT * 3.2f + i) * 0.6f;
+                e->vx += ((tx - e->x) * 2.4f - e->vx) * dt * 4.0f;
+                e->vy += ((ty - e->y) * 2.4f - e->vy) * dt * 4.0f;
+                if (e->vx > 5.5f) e->vx = 5.5f;
+                if (e->vx < -5.5f) e->vx = -5.5f;
+                float nx = e->x + e->vx * dt, ny = e->y + e->vy * dt;
+                if (!room_solid(&R, (int)floorf(nx), (int)floorf(e->y))) e->x = nx;
+                if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
+                e->facing = (dx >= 0) ? 1 : -1;
+                if (e->state == 0 && e->timer <= 0) { e->state = 1; e->timer = 0.42f; }
+                else if (e->state == 1) {
+                    e->y += sinf(e->animT * 38.0f) * 0.06f;
+                    if (e->timer <= 0) {
+                        float dd = dist > 0.4f ? dist : 1.0f;
+                        bool lob = (strstr(e->name, "Bomber") || strstr(e->name, "Bell"));
+                        if (lob) spawn_eshot(e->x, e->y, (dx / dd) * 8.5f, 7.5f, 22.0f);
+                        else     spawn_eshot(e->x, e->y, (dx / dd) * 11.0f, (dy / dd) * 11.0f, 0.0f);
+                        ss_audio_sfx("dash");
+                        e->state = 0; e->timer = 1.65f;
+                    }
+                }
+            } else if (e->aiStyle == AI_FLY_SWOOP) {
+                if (e->state == 0) { e->state = 1; e->timer = 0.90f; }
+                else if (e->state == 1) {
+                    float tx = px + (e->x >= px ? 4.2f : -4.2f);
+                    float ty = py + 3.4f;
+                    float gdx = tx - e->x, gdy = ty - e->y, gd = sqrtf(gdx*gdx + gdy*gdy) + 0.001f;
+                    e->vx += ((gdx / gd) * 6.8f - e->vx) * dt * 5.0f;
+                    e->vy += ((gdy / gd) * 5.8f - e->vy) * dt * 5.0f;
+                    float nx = e->x + e->vx * dt, ny = e->y + e->vy * dt;
+                    if (!room_solid(&R, (int)floorf(nx), (int)floorf(e->y))) e->x = nx;
+                    if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
+                    e->facing = (dx >= 0) ? 1 : -1;
+                    if (gd < 1.8f || e->timer <= 0) { e->state = 2; e->timer = 0.35f; e->vx = 0; e->vy = 0; }
+                } else if (e->state == 2) {
+                    e->facing = (dx >= 0) ? 1 : -1;
+                    e->y += sinf(e->animT * 42.0f) * 0.07f;
+                    if (e->timer <= 0) {
+                        e->state = 3; e->timer = 0.70f;
+                        float dd = dist > 0.4f ? dist : 1.0f;
+                        e->vx = (dx / dd) * 14.0f;
+                        e->vy = (dy / dd) * 11.5f;
+                        ss_audio_sfx("dash");
+                    }
+                } else if (e->state == 3) {
+                    e->vy += 12.0f * dt;
+                    float nx = e->x + e->vx * dt, ny = e->y + e->vy * dt;
+                    bool hitW = room_solid(&R, (int)floorf(nx), (int)floorf(e->y));
+                    bool hitF = room_solid(&R, (int)floorf(e->x), (int)floorf(ny));
+                    if (!hitW) e->x = nx;
+                    if (!hitF) e->y = ny;
+                    if (hitW || hitF || e->timer <= 0) { e->state = 4; e->timer = 0.60f; e->vx *= 0.25f; e->vy = 2.0f; }
+                } else {
+                    float ny = e->y + 2.5f * dt;
+                    if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
+                    if (e->timer <= 0) { e->state = 1; e->timer = 0.90f; }
+                }
             } else if (e->state == 0) {
-                /* Initiate -> Get Above */
+                /* AI_FLY_DRILL (Mossmir / MossBone Fly): Initiate -> Get Above */
                 e->state = 1; e->timer = 0.95f;
             } else if (e->state == 1) {
                 /* Authentic Silksong Mossmir (MossBone Fly): Get Above — fly DIRECTLY above Hornet's head! */
@@ -2130,17 +2251,15 @@ static void update_enemies(float dt) {
                     e->state = 2; e->timer = 0.34f; e->vx = 0; e->vy = 0;
                 }
             } else if (e->state == 2) {
-                /* Attack Antic: brief hover quiver directly overhead before vertical downward drill! */
                 e->facing = (dx >= 0) ? 1 : -1;
                 e->y += sinf(e->animT * 48.0f) * 0.09f;
                 if (e->timer <= 0) {
                     e->state = 3; e->timer = 0.65f;
-                    e->vx = 0.0f;      /* Pure vertical downward nail/drill attack! */
+                    e->vx = 0.0f;
                     e->vy = -17.5f;
                     ss_audio_sfx("dash");
                 }
             } else if (e->state == 3) {
-                /* Vertical Drill straight down until floor collide or timeout */
                 float ny = e->y + e->vy * dt;
                 bool hitF = room_solid(&R, (int)floorf(e->x), (int)floorf(ny - 0.35f));
                 if (!hitF) e->y = ny;
@@ -2152,7 +2271,6 @@ static void update_enemies(float dt) {
                     }
                 }
             } else {
-                /* Drill Recover: brief ground bonk pause, then pull back up */
                 if (e->timer < 0.45f) {
                     e->vy += (3.8f - e->vy) * dt * 4.0f;
                     float ny = e->y + e->vy * dt;
@@ -2162,45 +2280,118 @@ static void update_enemies(float dt) {
                 if (e->timer <= 0) { e->state = 1; e->timer = 0.95f; }
             }
         } else if (e->kind == EK_CRAWLER) {
-            /* Authentic Silksong MossBone Crawler: grounded gravity + steady patrol + turn at walls/cliffs + close lunge */
+            /* Grounded enemies: 5 authentic Silksong archetypes (Patrol / Hopper / Warrior / Ranged / Static) */
             int curX = (int)floorf(e->x);
             int curY = (int)floorf(e->y);
             bool onFloor = room_solid(&R, curX, (int)floorf(e->y - 0.70f));
-            if (!onFloor) {
+            if (!onFloor || e->vy > 0.1f) {
                 e->vy -= 30.0f * dt;
                 if (e->vy < -18.0f) e->vy = -18.0f;
                 float ny = e->y + e->vy * dt;
-                if (room_solid(&R, curX, (int)floorf(ny - 0.55f))) {
+                if (e->vy < 0 && room_solid(&R, curX, (int)floorf(ny - 0.55f))) {
                     e->y = floorf(ny - 0.55f) + 1.55f;
                     e->vy = 0.0f;
                     onFloor = true;
-                } else {
+                } else if (!room_solid(&R, curX, (int)floorf(ny + 0.4f))) {
                     e->y = ny;
+                } else {
+                    e->vy = 0.0f;
                 }
             } else {
                 e->vy = 0.0f;
             }
+            e->timer -= dt;
             int oldF = e->facing;
-            if (fabsf(dx) < 6.5f && fabsf(dy) < 2.2f) {
-                float dir = (dx >= 0) ? 1.0f : -1.0f;
-                e->vx = dir * 4.8f;
-                e->facing = (int)dir;
+            if (e->aiStyle == AI_CRAWL_STATIC) {
+                e->vx = 0.0f;
+                e->facing = (dx >= 0) ? 1 : -1;
+            } else if (e->aiStyle == AI_CRAWL_HOPPER) {
+                if (e->state == 0) {
+                    if (fabsf(dx) < 8.5f && fabsf(dy) < 3.5f && onFloor && e->timer <= 0) {
+                        e->state = 1; e->timer = 0.30f; e->vx = 0; e->facing = (dx >= 0) ? 1 : -1;
+                    } else {
+                        if (fabsf(e->vx) < 1.0f) e->vx = e->facing * 2.4f;
+                        e->facing = (e->vx >= 0) ? 1 : -1;
+                    }
+                } else if (e->state == 1) {
+                    e->vx = 0;
+                    if (e->timer <= 0) {
+                        e->state = 2; e->timer = 0.70f;
+                        e->vx = e->facing * 8.8f; e->vy = 13.5f;
+                        ss_audio_sfx("jump");
+                    }
+                } else {
+                    if (onFloor && e->vy <= 0 && e->timer < 0.55f) { e->state = 0; e->timer = 0.90f; e->vx = 0; }
+                }
+            } else if (e->aiStyle == AI_CRAWL_WARRIOR) {
+                if (e->state == 0) {
+                    if (fabsf(dx) < 5.2f && fabsf(dy) < 2.6f && onFloor && e->timer <= 0) {
+                        e->state = 1; e->timer = 0.38f; e->vx = 0; e->facing = (dx >= 0) ? 1 : -1;
+                    } else if (fabsf(dx) < 10.0f && fabsf(dy) < 3.0f) {
+                        e->facing = (dx >= 0) ? 1 : -1;
+                        e->vx = e->facing * 4.0f;
+                    } else {
+                        if (fabsf(e->vx) < 1.0f) e->vx = e->facing * 2.4f;
+                        e->facing = (e->vx >= 0) ? 1 : -1;
+                    }
+                } else if (e->state == 1) {
+                    e->vx = 0;
+                    if (e->timer <= 0) {
+                        e->state = 2; e->timer = 0.28f;
+                        e->vx = e->facing * 14.5f;
+                        ss_audio_sfx("dash");
+                        burst_parts(e->x + e->facing * 0.8f, e->y + 0.4f, 6, 5.5f, 0.22f, 2.2f, 0.0f, 255, 240, 210);
+                    }
+                } else if (e->state == 2) {
+                    if (e->timer <= 0) { e->state = 3; e->timer = 0.65f; e->vx = 0; }
+                } else {
+                    e->vx *= expf(-8.0f * dt);
+                    if (e->timer <= 0) { e->state = 0; e->timer = 0.45f; }
+                }
+            } else if (e->aiStyle == AI_CRAWL_RANGED) {
+                if (fabsf(dx) < 10.5f && fabsf(dy) < 4.0f) {
+                    e->facing = (dx >= 0) ? 1 : -1;
+                    if (e->state == 0) {
+                        e->vx = (fabsf(dx) < 4.5f) ? (-e->facing * 3.0f) : 0.0f;
+                        if (e->timer <= 0) { e->state = 1; e->timer = 0.42f; e->vx = 0; }
+                    } else {
+                        e->vx = 0;
+                        if (e->timer <= 0) {
+                            float dd = dist > 0.4f ? dist : 1.0f;
+                            spawn_eshot(e->x + e->facing * 0.6f, e->y + 0.5f, (dx / dd) * 10.5f, 5.2f, 16.0f);
+                            ss_audio_sfx("dash");
+                            e->state = 0; e->timer = 1.60f;
+                        }
+                    }
+                } else {
+                    e->state = 0;
+                    if (fabsf(e->vx) < 1.0f) e->vx = e->facing * 2.2f;
+                    e->facing = (e->vx >= 0) ? 1 : -1;
+                }
             } else {
-                if (fabsf(e->vx) < 1.0f) e->vx = e->facing * 2.6f;
-                e->vx = (e->vx >= 0) ? 2.6f : -2.6f;
-                e->facing = (e->vx >= 0) ? 1 : -1;
+                if (fabsf(dx) < 6.5f && fabsf(dy) < 2.2f) {
+                    float dir = (dx >= 0) ? 1.0f : -1.0f;
+                    e->vx = dir * 4.8f;
+                    e->facing = (int)dir;
+                } else {
+                    if (fabsf(e->vx) < 1.0f) e->vx = e->facing * 2.6f;
+                    e->vx = (e->vx >= 0) ? 2.6f : -2.6f;
+                    e->facing = (e->vx >= 0) ? 1 : -1;
+                }
             }
             if (e->facing != oldF) { e->turnT = 0.25f; e->animT = 0; }
-            float nx = e->x + e->vx * dt;
-            int aheadX = (int)floorf(nx + e->facing * 0.55f);
-            bool wallAhead = room_solid(&R, aheadX, curY);
-            bool cliffAhead = onFloor && !room_solid(&R, aheadX, (int)floorf(e->y - 0.85f));
-            if (wallAhead || cliffAhead || nx < e->minX || nx > e->maxX) {
-                e->vx = -e->vx;
-                e->facing = -e->facing;
-                e->turnT = 0.25f; e->animT = 0;
-            } else {
-                e->x = nx;
+            if (fabsf(e->vx) > 0.05f) {
+                float nx = e->x + e->vx * dt;
+                int aheadX = (int)floorf(nx + (e->vx >= 0 ? 0.55f : -0.55f));
+                bool wallAhead = room_solid(&R, aheadX, curY);
+                bool cliffAhead = onFloor && (e->aiStyle != AI_CRAWL_HOPPER || e->state == 0) && !room_solid(&R, aheadX, (int)floorf(e->y - 0.85f));
+                if (wallAhead || cliffAhead || nx < e->minX || nx > e->maxX) {
+                    e->vx = -e->vx;
+                    if (e->state == 0) e->facing = -e->facing;
+                    e->turnT = 0.25f; e->animT = 0;
+                } else {
+                    e->x = nx;
+                }
             }
         } else if (e->kind == EK_BOSS) {
             // Authentic Silksong Boss multi-phase state machine (matched to Mossbone Mother 68-state PlayMakerFSM!):
@@ -2385,6 +2576,33 @@ static void update_enemies(float dt) {
                 play_anim("Death", true);
                 ss_audio_sfx("hero_die");
             }
+        }
+    }
+    // Update enemy projectiles (needle-deflectable!)
+    for (int i = 0; i < MAX_ESHOTS; i++) {
+        EnemyShot *s = &g_eshots[i];
+        if (!s->active) continue;
+        s->life -= dt;
+        s->vy -= s->grav * dt;
+        s->x += s->vx * dt;
+        s->y += s->vy * dt;
+        if (s->life <= 0 || room_solid(&R, (int)floorf(s->x), (int)floorf(s->y))) {
+            s->active = false;
+            burst_parts(s->x, s->y, 6, 5.0f, 0.25f, 2.0f, 6.0f, 255, 195, 130);
+            continue;
+        }
+        if (slashing && fabsf(s->x - (P.x + P.facing * 1.4f)) < 2.2f && fabsf(s->y - (P.y + 0.9f)) < 1.8f) {
+            s->active = false;
+            ss_audio_sfx("hit");
+            burst_parts(s->x, s->y, 8, 7.0f, 0.28f, 2.2f, 2.0f, 255, 250, 230);
+            continue;
+        }
+        if (!P.dying && P.invulnT <= 0 && fabsf(s->x - P.x) < 0.85f && fabsf(s->y - (P.y + 0.9f)) < 1.0f) {
+            P.hp--; P.invulnT = 1.25f; P.bindT = 0; g_shakeT = 0.18f;
+            ss_audio_sfx("hurt");
+            if (P.hp <= 0) { P.hp = 0; P.dying = true; P.deathT = 1.1f; }
+            s->active = false;
+            burst_parts(s->x, s->y, 8, 6.0f, 0.30f, 2.2f, 6.0f, 255, 175, 110);
         }
     }
     // Update falling Mossbone Stalactite rocks from Boss Ceiling Slam
@@ -3333,6 +3551,15 @@ static void draw_top(void) {
             if (fi >= 0) spr_draw(&S_ENEMY, fi, rx, ry, (i & 1) != 0);
             else C2D_DrawRectSolid(floorf(rx - 5), floorf(ry - 6), 0.59f, 10, 12, C2D_Color32(125, 145, 115, 255));
         }
+    }
+    for (int i = 0; i < MAX_ESHOTS; i++) {
+        EnemyShot *s = &g_eshots[i];
+        if (!s->active) continue;
+        float sx = (s->x - cx) * PPU + TOP_W / 2.0f;
+        float sy = (cy - s->y) * PPU + TOP_H / 2.0f;
+        if (sx < -16 || sx > TOP_W + 16 || sy < -16 || sy > TOP_H + 16) continue;
+        draw_glow(sx, sy, 0.60f, 0.28f, 255, 190, 110, 210);
+        C2D_DrawRectSolid(floorf(sx - 3), floorf(sy - 3), 0.61f, 6, 6, C2D_Color32(255, 235, 180, 255));
     }
     // World Silk Buds / Spools: artwork is already baked into the room layer; add only subtle luminous silk shimmer
     for (int i = 0; i < R.nspools; i++) {
