@@ -1052,8 +1052,10 @@ static void spawn_enemies_for_room(const char *id) {
             if (strcmp(rn, id)) continue;
             bool isBoss = !strncmp(ek, "boss", 4);
             if (isBoss) {
-                // Skip non-combat ambient fly-bys (e.g. tut_02 Mossbone_Mother_Ambient) & internal 999999-HP helper receivers!
-                if (strstr(enm, "Ambient") || strstr(enm, "ambient") || strstr(enm, "Receiver") || hp >= 99999) continue;
+                // Skip non-combat ambient fly-bys, multi-part boss body coils/spikes/butts, replaced dev objects, & invincible 9999+ HP helpers!
+                if (strstr(enm, "Ambient") || strstr(enm, "ambient") || strstr(enm, "Receiver") ||
+                    strstr(enm, "_Coil") || strstr(enm, "_Butt") || strstr(enm, "_Spike") ||
+                    strstr(enm, "replaced") || strstr(enm, "Centipede_Trap") || hp >= 9999) continue;
                 if (!strcmp(id, "tut_03") && g_bossDefeated) continue;
                 Enemy *b = &g_enemies[g_nEnemies++];
                 memset(b, 0, sizeof *b);
@@ -2113,48 +2115,51 @@ static void update_enemies(float dt) {
                 /* Initiate -> Get Above */
                 e->state = 1; e->timer = 0.95f;
             } else if (e->state == 1) {
-                /* Get Above: position ~3.2u above Hornet */
-                float tx = px + (e->x >= px ? 2.2f : -2.2f);
-                float ty = py + 3.2f;
+                /* Authentic Silksong Mossmir (MossBone Fly): Get Above — fly DIRECTLY above Hornet's head! */
+                float tx = px;
+                float ty = py + 4.2f;
                 float gdx = tx - e->x, gdy = ty - e->y;
                 float gd = sqrtf(gdx * gdx + gdy * gdy) + 0.001f;
-                e->vx += ((gdx / gd) * 6.2f - e->vx) * dt * 5.0f;
-                e->vy += ((gdy / gd) * 5.5f - e->vy) * dt * 5.0f;
+                e->vx += ((gdx / gd) * 7.2f - e->vx) * dt * 6.0f;
+                e->vy += ((gdy / gd) * 6.5f - e->vy) * dt * 6.0f;
                 float nx = e->x + e->vx * dt, ny = e->y + e->vy * dt;
                 if (!room_solid(&R, (int)floorf(nx), (int)floorf(e->y))) e->x = nx;
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
                 e->facing = (dx >= 0) ? 1 : -1;
-                if (gd < 1.6f || e->timer <= 0) {
-                    e->state = 2; e->timer = 0.36f; e->vx = 0; e->vy = 0;
+                if ((fabsf(e->x - px) < 0.85f && e->y > py + 2.2f) || e->timer <= 0) {
+                    e->state = 2; e->timer = 0.34f; e->vx = 0; e->vy = 0;
                 }
             } else if (e->state == 2) {
-                /* Attack Antic: brief wind-up telegraph */
+                /* Attack Antic: brief hover quiver directly overhead before vertical downward drill! */
                 e->facing = (dx >= 0) ? 1 : -1;
-                e->y += sinf(e->animT * 42.0f) * 0.08f;
+                e->y += sinf(e->animT * 48.0f) * 0.09f;
                 if (e->timer <= 0) {
                     e->state = 3; e->timer = 0.65f;
-                    float dd = dist > 0.3f ? dist : 1.0f;
-                    e->vx = (dx / dd) * 13.5f;
-                    e->vy = (dy / dd) * 13.5f;
+                    e->vx = 0.0f;      /* Pure vertical downward nail/drill attack! */
+                    e->vy = -17.5f;
+                    ss_audio_sfx("dash");
                 }
             } else if (e->state == 3) {
-                /* Drill dive toward Hornet until wall/floor collide or timeout */
-                float nx = e->x + e->vx * dt, ny = e->y + e->vy * dt;
-                bool hitW = room_solid(&R, (int)floorf(nx), (int)floorf(e->y));
-                bool hitF = room_solid(&R, (int)floorf(e->x), (int)floorf(ny));
-                if (!hitW) e->x = nx;
+                /* Vertical Drill straight down until floor collide or timeout */
+                float ny = e->y + e->vy * dt;
+                bool hitF = room_solid(&R, (int)floorf(e->x), (int)floorf(ny - 0.35f));
                 if (!hitF) e->y = ny;
-                if (hitW || hitF || e->timer <= 0) {
-                    e->state = 4; e->timer = 0.65f; e->vx *= 0.2f; e->vy = 1.5f;
+                if (hitF || e->timer <= 0) {
+                    e->state = 4; e->timer = 0.72f; e->vx = 0.0f; e->vy = 0.0f;
+                    if (hitF) {
+                        ss_audio_sfx("land");
+                        burst_parts(e->x, e->y - 0.3f, 6, 4.5f, 0.25f, 2.0f, 10.0f, 180, 210, 165);
+                    }
                 }
             } else {
-                /* Drill Recover: pull back up before re-engaging */
-                e->vx *= expf(-5.0f * dt);
-                e->vy += (2.0f - e->vy) * dt * 3.0f;
-                float ny = e->y + e->vy * dt;
-                if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
+                /* Drill Recover: brief ground bonk pause, then pull back up */
+                if (e->timer < 0.45f) {
+                    e->vy += (3.8f - e->vy) * dt * 4.0f;
+                    float ny = e->y + e->vy * dt;
+                    if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
+                }
                 e->facing = (dx >= 0) ? 1 : -1;
-                if (e->timer <= 0) { e->state = 1; e->timer = 0.90f; }
+                if (e->timer <= 0) { e->state = 1; e->timer = 0.95f; }
             }
         } else if (e->kind == EK_CRAWLER) {
             /* Authentic Silksong MossBone Crawler: grounded gravity + steady patrol + turn at walls/cliffs + close lunge */
@@ -2254,7 +2259,7 @@ static void update_enemies(float dt) {
                 e->facing = (dx >= 0) ? 1 : -1;
                 if (e->timer <= 0) {
                     g_bossMoveCycle++;
-                    if (e->bossType == 0 && (g_bossMoveCycle % 3 == 0)) {
+                    if (e->bossType == 0 && (g_bossMoveCycle % 2 == 0)) {
                         e->state = 7; e->timer = 0.75f / phMul; e->vx = 0; e->vy = 0;
                     } else {
                         e->state = 1; e->timer = 0.48f / phMul; e->vx = 0; e->vy = 0;
