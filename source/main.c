@@ -1473,6 +1473,8 @@ static void upgrade_silk_spool(int delta) {
 
 static float g_bossTitleT = 0.0f;
 static char  g_bossTitleName[64] = "";
+static float g_bossIntroT = 0.0f;
+static float g_bossFocusX = 0.0f, g_bossFocusY = 0.0f;
 
 static void spawn_boss_rock(float x, float ceilY, float floorY, float delay) {
     for (int i = 0; i < MAX_BOSS_ROCKS; i++) {
@@ -1827,11 +1829,14 @@ static const char *mount_game_data(void) {
 }
 
 static void check_room_gates(void) {
-    if (g_gateCd > 0) return;
+    if (g_gateCd > 0 || g_arenaLocked) return;
     for (int i = 0; i < R.ngates; i++) {
         Gate *g = &R.gates[i];
         if (!g->target[0]) continue;
-        if (P.x >= g->x0 - 2.2f && P.x <= g->x1 + 2.2f && P.y >= g->y0 - 1.5f && P.y <= g->y1 + 1.5f) {
+        // Background doorways ("door*") require pressing UP to enter — never suck player in while walking past!
+        if (!strncmp(g->name, "door", 4)) continue;
+        // Tight doorway trigger box (no premature 2.2-unit early suction!)
+        if (P.x >= g->x0 - 0.35f && P.x <= g->x1 + 0.35f && P.y >= g->y0 - 0.40f && P.y <= g->y1 + 0.50f) {
             char checkPath[96];
             snprintf(checkPath, sizeof checkPath, "romfs:/rooms/%s.room", g->target);
             struct stat st;
@@ -1845,7 +1850,6 @@ static void check_room_gates(void) {
                 HMET.gateTransitions++;
                 snprintf(HMET.lastTrans, sizeof HMET.lastTrans, "%s:%s->%s:%s", R.id, g->name, tgt, ent);
 #endif
-                // Exact hk3ds doorway-to-doorway transition!
                 enter_room_gate(tgt, ent);
                 return;
             }
@@ -2422,6 +2426,9 @@ static void update_enemies(float dt) {
                     play_bgm_if_exists("romfs:/audio/bgm_boss.ogg", true, 0.58f, "romfs:/audio/bgm_battle.ogg");
                     snprintf(g_bossTitleName, sizeof g_bossTitleName, "%s", boss_display_name(e->name, R.id));
                     g_bossTitleT = 2.8f;
+                    g_bossIntroT = 1.60f;
+                    g_bossFocusX = e->x; g_bossFocusY = e->y;
+                    P.vx = 0; P.facing = (e->x >= P.x) ? 1 : -1;
                     burst_parts(e->x, e->y, 24, 14.0f, 0.55f, 3.2f, 0.0f, 245, 255, 235);
 #ifdef __HOST__
                     HMET.bossRoars++;
@@ -3213,8 +3220,8 @@ static void player_update_anim(float dt, bool upHeld, bool downHeld) {
         if (P.animFrame >= an->count) P.animFrame = an->count - 1;
     }
 
-    float tcx = P.x + P.facing * 1.6f;
-    float tcy = P.y + 2.0f;
+    float tcx = (g_bossIntroT > 0.0f) ? (P.x * 0.45f + g_bossFocusX * 0.55f) : (P.x + P.facing * 1.6f);
+    float tcy = (g_bossIntroT > 0.0f) ? (P.y * 0.45f + g_bossFocusY * 0.55f) : (P.y + 2.0f);
     float hwv = (TOP_W / 2.0f) / PPU, hhv = (TOP_H / 2.0f) / PPU;
     float lx0 = 0, ly0 = 0, lx1 = (float)R.w, ly1 = (float)R.h;
     for (int i = 0; i < R.nlocks; i++) {
@@ -3568,6 +3575,20 @@ static void draw_top(void) {
         float sy = (cy - R.spools[i].y) * PPU + TOP_H / 2.0f;
         if (sx < -24 || sx > TOP_W + 24 || sy < -32 || sy > TOP_H + 32) continue;
         draw_glow(sx, sy, 0.52f, 0.34f, 255, 253, 245, (u8)(62 + 24 * sinf(g_uiClock * 4.0f + i)));
+    }
+    // Draw UP-to-Enter prompt for interactable background doorways ("door*")
+    if (!g_arenaLocked && !D.open && !g_shopOpen) {
+        for (int i = 0; i < R.ngates; i++) {
+            Gate *g = &R.gates[i];
+            if (!g->target[0] || strncmp(g->name, "door", 4) != 0) continue;
+            if (P.x >= g->x0 - 1.2f && P.x <= g->x1 + 1.2f && P.y >= g->y0 - 1.0f && P.y <= g->y1 + 1.5f) {
+                float dxp = ((g->x0 + g->x1) * 0.5f - cx) * PPU + TOP_W / 2.0f;
+                float dyp = (cy - (g->y1 + 0.8f)) * PPU + TOP_H / 2.0f;
+                const char *dh = (g_lang == LANG_ZH) ? "↑ 进入" : (g_lang == LANG_ES ? "↑ Entrar" : "↑ Enter");
+                zh_draw_centered(dh, dxp, dyp, 0.48f, C2D_Color32(255, 248, 225, 255));
+                break;
+            }
+        }
     }
     // Draw climbable ladder prompts when nearby
     for (int i = 0; i < R.nladders; i++) {
@@ -4536,6 +4557,7 @@ int main(void) {
             if (g_shopMsgT > 0) { g_shopMsgT -= dt; if (g_shopMsgT < 0) g_shopMsgT = 0; }
             if (g_areaBannerT > 0) { g_areaBannerT -= dt; if (g_areaBannerT < 0) g_areaBannerT = 0; }
             if (g_bossTitleT > 0) { g_bossTitleT -= dt; if (g_bossTitleT < 0) g_bossTitleT = 0; }
+            if (g_bossIntroT > 0) { g_bossIntroT -= dt; if (g_bossIntroT < 0) g_bossIntroT = 0; }
             if (g_saveIconT > 0) { g_saveIconT -= dt; if (g_saveIconT < 0) g_saveIconT = 0; }
             if (g_upgPopT > 0) { g_upgPopT -= dt; if (g_upgPopT < 0) g_upgPopT = 0; }
             if (g_actCardT > 0) { g_actCardT -= dt; if (g_actCardT < 0) g_actCardT = 0; }
@@ -4604,6 +4626,25 @@ int main(void) {
 #endif
                                 acted = true;
                                 break;
+                            }
+                        }
+                        if (!acted && !g_arenaLocked) {
+                            for (int i = 0; i < R.ngates; i++) {
+                                Gate *g = &R.gates[i];
+                                if (!g->target[0] || strncmp(g->name, "door", 4) != 0) continue;
+                                if (P.x >= g->x0 - 1.2f && P.x <= g->x1 + 1.2f && P.y >= g->y0 - 1.0f && P.y <= g->y1 + 1.5f) {
+                                    char checkPath[96];
+                                    snprintf(checkPath, sizeof checkPath, "romfs:/rooms/%s.room", g->target);
+                                    struct stat st;
+                                    if (stat(checkPath, &st) == 0 && strcmp(g->target, R.id) != 0) {
+                                        char tgt[16], ent[16];
+                                        snprintf(tgt, sizeof tgt, "%s", g->target);
+                                        snprintf(ent, sizeof ent, "%s", g->entry);
+                                        enter_room_gate(tgt, ent);
+                                        acted = true;
+                                        break;
+                                    }
+                                }
                             }
                         }
                         if (!acted) {
