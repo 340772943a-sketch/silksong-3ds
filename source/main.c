@@ -1048,9 +1048,9 @@ static void spawn_enemies_for_room(const char *id) {
                 b->bossType = classify_boss_type(id, enm);
                 b->bossPhase = 1;
                 b->stunsTriggered = 0;
-                if (!strcmp(id, "tut_03") && !strcmp(ek, "boss_mbm")) {
-                    b->x = 88.0f; b->y = 22.0f; b->homeX = 82.0f; b->homeY = 22.0f; b->baseY = 17.8f;
-                    b->minX = 44.0f; b->maxX = 118.0f;
+                if (!strcmp(id, "tut_03") && (!strcmp(ek, "boss_mbm") || !strncmp(enm, "Mossbone_Mother", 15))) {
+                    b->x = 58.0f; b->y = 21.5f; b->homeX = 56.0f; b->homeY = 21.0f; b->baseY = 16.2f;
+                    b->minX = 36.0f; b->maxX = 78.0f;
                 } else {
                     int bix = (int)floorf(ex), biy = (int)floorf(ey);
                     if (bix < 2) bix = 2;
@@ -1060,7 +1060,14 @@ static void spawn_enemies_for_room(const char *id) {
                     if (!find_open_air(&bix, &biy)) { g_nEnemies--; continue; }
                     float bx = (bix == (int)floorf(ex)) ? ex : ((float)bix + 0.5f);
                     float by = (biy == (int)floorf(ey)) ? ey : ((float)biy + 0.5f);
-                    b->x = bx; b->y = by + 0.3f; b->homeX = bx; b->homeY = by + 1.5f; b->baseY = by;
+                    // Raycast straight down to find the TRUE arena floor below flying/perched bosses!
+                    int fy = biy;
+                    while (fy > 2 && !room_solid(&R, bix, fy - 1)) fy--;
+                    float realFloorY = (float)fy;
+                    b->x = bx; b->y = by + 0.3f; b->homeX = bx;
+                    b->baseY = realFloorY;
+                    b->homeY = fminf(by + 1.5f, realFloorY + 5.2f);
+                    if (b->homeY < realFloorY + 2.5f) b->homeY = realFloorY + 3.5f;
                     b->minX = fmaxf(2.0f, bx - 22.0f); b->maxX = fminf((float)R.w - 2.0f, bx + 22.0f);
                 }
                 b->hp = b->maxHp = hp; b->geoDrop = geo > 0 ? geo : 12; b->shardDrop = sh;
