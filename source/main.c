@@ -737,8 +737,8 @@ static void room_draw_layers(Room *r, float camx, float camy, bool wantFront) {
         if ((L->front != 0) != wantFront) continue;
         float ldx = stereo_dx(L->F);
         // Baked tiles cover [0..R.w] x [0..R.h] top-down: tj=0 is room top (y=R.h)
-        float ox = TOP_W / 2.0f - camx * PPU + ldx;
-        float oy = TOP_H / 2.0f - ((float)r->h - camy) * PPU;
+        float ox = floorf(TOP_W / 2.0f - camx * PPU + ldx);
+        float oy = floorf(TOP_H / 2.0f - ((float)r->h - camy) * PPU);
         int i0 = (int)floorf(-ox / tileW) - 1;
         int i1 = (int)ceilf((TOP_W - ox) / tileW) + 1;
         int j0 = (int)floorf(-oy / tileW) - 1;
@@ -748,15 +748,16 @@ static void room_draw_layers(Room *r, float camx, float camy, bool wantFront) {
         if (i1 >= L->tx) i1 = L->tx - 1;
         if (j1 >= L->ty) j1 = L->ty - 1;
         for (int j = j0; j <= j1; j++) {
+            float py = floorf(oy + j * tileW);
+            float sy = (floorf(oy + (j + 1) * tileW) - py) / (float)tp;
             for (int i = i0; i <= i1; i++) {
                 int idx = L->grid[j * L->tx + i];
                 if (idx < 0 || !layer_ensure_tile(r, L, idx)) continue;
                 Tex3DS_SubTexture sub = { (u16)tp, (u16)tp, 0.0f, 1.0f, 1.0f, 0.0f };
                 C2D_Image im = { &L->tex[idx], &sub };
-                float px = ox + i * tileW;
-                float py = oy + j * tileW;
-                float ov = (drawScale < 0.99f) ? (drawScale + 0.004f) : drawScale;
-                C2D_DrawImageAt(im, px, py, wantFront ? 0.6f : 0.2f, NULL, ov, ov);
+                float px = floorf(ox + i * tileW);
+                float sx = (floorf(ox + (i + 1) * tileW) - px) / (float)tp;
+                C2D_DrawImageAt(im, px, py, wantFront ? 0.6f : 0.2f, NULL, sx, sy);
             }
         }
     }
@@ -2142,7 +2143,8 @@ static void update_enemies(float dt) {
             float phMul = (e->bossPhase == 3) ? 1.45f : (e->bossPhase == 2 ? 1.22f : 1.0f);
             float baseSpd = 16.0f + (float)(e->bossType % 4) * 2.2f;
             float floorY = e->baseY;
-            float hoverY = e->homeY;
+            float hoverY = fminf(e->homeY, floorY + 5.2f);
+            if (hoverY < floorY + 2.5f) hoverY = floorY + 3.5f;
             if (e->state == 6) {
                 // Authentic arena trigger: waits perched until Hornet actually steps onto the boss arena floor!
                 bool inArena = (fabsf(P.x - e->homeX) < 12.5f && fabsf(P.y - floorY) < 11.5f);
@@ -2190,29 +2192,39 @@ static void update_enemies(float dt) {
                 float ny = e->y + sinf(e->animT * 32.0f) * 0.12f;
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
                 if (e->timer <= 0) {
-                    e->state = 2; e->timer = 1.15f / phMul;
+                    e->state = 2; e->timer = 1.25f / phMul;
                     float dd = dist > 0.5f ? dist : 1.0f;
+                    float targetDiveY = floorY + 1.3f;
                     e->vx = (dx / dd) * baseSpd * phMul;
-                    e->vy = ((py - e->y) / dd) * (4.5f * phMul);
+                    // True Moss Mother swoop dive: descends decisively down to arena floor height!
+                    e->vy = (targetDiveY - e->y) * (2.8f * phMul);
+                    if (e->vy > -6.0f && e->y > targetDiveY + 1.0f) e->vy = -9.5f * phMul;
                     ss_audio_sfx("dash");
                 }
             } else if (e->state == 2) {
                 float nx = e->x + e->vx * dt;
+                // Swoop curve: pull down to floorY + 1.3f first, then skim across the floor!
+                float skimY = floorY + 1.3f;
+                if (e->y <= skimY + 0.3f) {
+                    e->vy = (skimY - e->y) * 6.0f;
+                }
                 float ny = e->y + e->vy * dt;
-                if (ny < floorY) ny = floorY;
-                if (ny > hoverY + 6.0f) ny = hoverY + 6.0f;
+                if (ny < floorY + 0.8f) ny = floorY + 0.8f;
+                if (ny > hoverY + 4.0f) ny = hoverY + 4.0f;
                 bool hitW = (nx <= e->minX || nx >= e->maxX || room_solid(&R, (int)floorf(nx), (int)floorf(e->y)));
                 if (!hitW) e->x = nx;
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
                 if (hitW || e->timer <= 0) {
-                    e->vx = 0; e->vy = 0; e->state = 3; e->timer = 0.65f / phMul;
+                    e->vx = 0; e->vy = 0; e->state = 3; e->timer = 0.85f / phMul;
                     g_shakeT = 0.20f;
                     ss_audio_sfx("land");
                 }
             } else {
-                float ny = e->y + (hoverY - e->y) * dt * 3.0f;
+                // Brief low-mid recovery window so Hornet can land melee hits before Boss rises back to hoverY
+                float recY = (e->timer > 0.35f) ? (floorY + 2.4f) : hoverY;
+                float ny = e->y + (recY - e->y) * dt * 3.5f;
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
-                if (e->timer <= 0) { e->state = 0; e->timer = 0.85f / phMul; }
+                if (e->timer <= 0) { e->state = 0; e->timer = 0.75f / phMul; }
             }
         }
 
