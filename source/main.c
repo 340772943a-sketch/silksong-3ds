@@ -17,6 +17,31 @@
 #include "ss_lang.h"
 #include "ss_video.h"
 #include "pd_defaults.h"
+#include "long_rooms.h"
+
+static bool resolve_gate_target(const char *raw, char *out, size_t outSz) {
+    if (!raw || !raw[0] || raw[0] == '[') return false;
+    char p[96];
+    struct stat st;
+    snprintf(p, sizeof p, "romfs:/rooms/%s.room", raw);
+    if (stat(p, &st) == 0) {
+        snprintf(out, outSz, "%s", raw);
+        return true;
+    }
+    size_t rl = strlen(raw);
+    if (rl >= 15) {
+        for (int i = 0; i < NUM_LONG_ROOMS; i++) {
+            if (!strncmp(LONG_ROOMS[i], raw, rl)) {
+                snprintf(p, sizeof p, "romfs:/rooms/%s.room", LONG_ROOMS[i]);
+                if (stat(p, &st) == 0) {
+                    snprintf(out, outSz, "%s", LONG_ROOMS[i]);
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
 
 #ifdef SS_HD
 #define SS3DS_DATAFILE "ss3ds_hd.romfs"
@@ -1837,12 +1862,8 @@ static void check_room_gates(void) {
         if (!strncmp(g->name, "door", 4)) continue;
         // Tight doorway trigger box (no premature 2.2-unit early suction!)
         if (P.x >= g->x0 - 0.35f && P.x <= g->x1 + 0.35f && P.y >= g->y0 - 0.40f && P.y <= g->y1 + 0.50f) {
-            char checkPath[96];
-            snprintf(checkPath, sizeof checkPath, "romfs:/rooms/%s.room", g->target);
-            struct stat st;
-            if (stat(checkPath, &st) == 0 && strcmp(g->target, R.id) != 0) {
-                char tgt[16], ent[16];
-                snprintf(tgt, sizeof tgt, "%s", g->target);
+            char tgt[40], ent[16];
+            if (resolve_gate_target(g->target, tgt, sizeof tgt) && strcmp(tgt, R.id) != 0) {
                 snprintf(ent, sizeof ent, "%s", g->entry);
                 if (!strcmp(tgt, "song_01")) { start_act_card(2, "song_01"); return; }
                 if (!strcmp(tgt, "abyss_01")) { start_act_card(3, "abyss_01"); return; }
@@ -4633,12 +4654,8 @@ int main(void) {
                                 Gate *g = &R.gates[i];
                                 if (!g->target[0] || strncmp(g->name, "door", 4) != 0) continue;
                                 if (P.x >= g->x0 - 1.2f && P.x <= g->x1 + 1.2f && P.y >= g->y0 - 1.0f && P.y <= g->y1 + 1.5f) {
-                                    char checkPath[96];
-                                    snprintf(checkPath, sizeof checkPath, "romfs:/rooms/%s.room", g->target);
-                                    struct stat st;
-                                    if (stat(checkPath, &st) == 0 && strcmp(g->target, R.id) != 0) {
-                                        char tgt[16], ent[16];
-                                        snprintf(tgt, sizeof tgt, "%s", g->target);
+                                    char tgt[40], ent[16];
+                                    if (resolve_gate_target(g->target, tgt, sizeof tgt) && strcmp(tgt, R.id) != 0) {
                                         snprintf(ent, sizeof ent, "%s", g->entry);
                                         enter_room_gate(tgt, ent);
                                         acted = true;
