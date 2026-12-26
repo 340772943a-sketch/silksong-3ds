@@ -800,6 +800,17 @@ typedef struct {
     char name[48];
 } Enemy;
 
+static bool  g_arenaLocked = false;
+static float g_arenaMinX = 0.0f, g_arenaMaxX = 0.0f, g_arenaFloorY = 0.0f;
+static int   g_bossMoveCycle = 0;
+
+#define MAX_BOSS_ROCKS 8
+typedef struct {
+    bool active;
+    float x, y, vy, floorY, anticT;
+} BossRock;
+static BossRock g_bossRocks[MAX_BOSS_ROCKS];
+
 typedef struct {
     bool active;
     int kind; /* 0 = Silkspear, 1 = Pale Nail (homing) */
@@ -1049,8 +1060,9 @@ static void spawn_enemies_for_room(const char *id) {
                 b->bossPhase = 1;
                 b->stunsTriggered = 0;
                 if (!strcmp(id, "tut_03") && (!strcmp(ek, "boss_mbm") || !strncmp(enm, "Mossbone_Mother", 15))) {
-                    b->x = 58.0f; b->y = 21.5f; b->homeX = 56.0f; b->homeY = 21.0f; b->baseY = 16.2f;
-                    b->minX = 36.0f; b->maxX = 78.0f;
+                    // Exact official tut_03.bundle coordinates: Centre X=57.37, Left X=46.43, Right X=67.92, MaxH=23.8, BotY=15.8
+                    b->x = 57.37f; b->y = 22.8f; b->homeX = 57.37f; b->homeY = 22.2f; b->baseY = 15.8f;
+                    b->minX = 46.43f; b->maxX = 67.92f;
                 } else {
                     int bix = (int)floorf(ex), biy = (int)floorf(ey);
                     if (bix < 2) bix = 2;
@@ -1209,6 +1221,9 @@ static void enter_room_gate(const char *id, const char *entryGate) {
     camx = P.x; camy = P.y + 1.5f;
     g_fadeT = 0.30f;
     g_gateCd = 0.85f;
+    g_arenaLocked = false;
+    memset(g_bossRocks, 0, sizeof g_bossRocks);
+    g_bossMoveCycle = 0;
     spawn_enemies_for_room(id);
     play_room_bgm(id);
 #ifdef __HOST__
@@ -1228,6 +1243,9 @@ static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     camx = P.x; camy = P.y + 1.5f;
     g_fadeT = 0.30f;
     g_gateCd = 0.85f;
+    g_arenaLocked = false;
+    memset(g_bossRocks, 0, sizeof g_bossRocks);
+    g_bossMoveCycle = 0;
     spawn_enemies_for_room(id);
     play_room_bgm(id);
 #ifdef __HOST__
@@ -1389,6 +1407,37 @@ static void upgrade_silk_spool(int delta) {
 
 static float g_bossTitleT = 0.0f;
 static char  g_bossTitleName[64] = "";
+
+static void spawn_boss_rock(float x, float ceilY, float floorY, float delay) {
+    for (int i = 0; i < MAX_BOSS_ROCKS; i++) {
+        if (!g_bossRocks[i].active) {
+            g_bossRocks[i].active = true;
+            g_bossRocks[i].x = x;
+            g_bossRocks[i].y = ceilY;
+            g_bossRocks[i].vy = 0.0f;
+            g_bossRocks[i].floorY = floorY;
+            g_bossRocks[i].anticT = delay;
+            return;
+        }
+    }
+}
+
+static void spawn_boss_crawler(float x, float ceilY, float minX, float maxX) {
+    if (g_nEnemies >= MAX_ENEMIES) return;
+    int aliveCrawlers = 0;
+    for (int i = 0; i < g_nEnemies; i++) {
+        if (g_enemies[i].life == ES_ALIVE && g_enemies[i].kind == EK_CRAWLER) aliveCrawlers++;
+    }
+    if (aliveCrawlers >= 2) return;
+    Enemy *c = &g_enemies[g_nEnemies++];
+    memset(c, 0, sizeof *c);
+    c->life = ES_ALIVE; c->kind = EK_CRAWLER;
+    c->x = x; c->y = ceilY; c->homeX = x; c->homeY = ceilY;
+    c->minX = minX; c->maxX = maxX;
+    c->hp = c->maxHp = 15; c->geoDrop = 0; c->shardDrop = 1;
+    c->facing = (P.x >= x) ? 1 : -1;
+    snprintf(c->name, sizeof c->name, "Mossbone_Crawler_Summon");
+}
 
 static const char *boss_display_name(const char *raw, const char *roomId) {
     static const struct { const char *pref; const char *sheet; const char *key; } MAP[] = {
@@ -2009,6 +2058,8 @@ static void update_enemies(float dt) {
             if (e->timer <= 0) {
                 e->life = ES_GONE;
                 g_bossDefeated = true;
+                g_arenaLocked = false;
+                memset(g_bossRocks, 0, sizeof g_bossRocks);
                 g_shakeT = 0.45f;
                 g_hitstopT = 0.12f;
                 // Explode into 3 real Mossbone Mother chunks + 12 bouncing rosaries!
@@ -2145,16 +2196,18 @@ static void update_enemies(float dt) {
                 e->x = nx;
             }
         } else if (e->kind == EK_BOSS) {
-            // 8 distinct Boss multi-phase state machines:
-            // states: 6=dormant (waits until Hornet steps into arena!), 4=roar intro, 0=hover, 1=antic, 2=charge, 3=recover, 5=stun
-            float phMul = (e->bossPhase == 3) ? 1.45f : (e->bossPhase == 2 ? 1.22f : 1.0f);
-            float baseSpd = 16.0f + (float)(e->bossType % 4) * 2.2f;
+            // Authentic Silksong Boss multi-phase state machine (matched to Mossbone Mother 68-state PlayMakerFSM!):
+            // states: 6=dormant, 4=roar intro, 0=hover/choose, 1=swoop antic, 2=swoop dive, 3=recover, 5=stun,
+            //         7=ceiling slam fly-up, 8=ceiling slam impact + stalactite rocks / mossgrub summon!
+            float phMul = (e->bossPhase == 3) ? 1.38f : (e->bossPhase == 2 ? 1.18f : 1.0f);
+            float swoopSpd = (!strcmp(R.id, "tut_03")) ? 18.0f : (16.0f + (float)(e->bossType % 4) * 2.0f);
             float floorY = e->baseY;
-            float hoverY = fminf(e->homeY, floorY + 5.2f);
-            if (hoverY < floorY + 2.5f) hoverY = floorY + 3.5f;
+            float swoopY = floorY + 2.35f; // Official tut_03 Swoop Height = 18.19 (floor 15.8 + 2.39)
+            float ceilY  = floorY + 8.0f;  // Official tut_03 Max Height = 23.8 (floor 15.8 + 8.0)
+            float hoverY = fminf(e->homeY, floorY + 5.6f);
+            if (hoverY < floorY + 3.0f) hoverY = floorY + 4.0f;
             if (e->state == 6) {
-                // Authentic arena trigger: waits perched until Hornet actually steps onto the boss arena floor!
-                bool inArena = (fabsf(P.x - e->homeX) < 12.5f && fabsf(P.y - floorY) < 11.5f);
+                bool inArena = (P.x >= e->minX - 1.5f && P.x <= e->maxX + 1.5f && fabsf(P.y - floorY) < 7.5f);
 #ifdef __HOST__
                 if (g_hostTargetBoss) inArena = true;
 #endif
@@ -2162,6 +2215,10 @@ static void update_enemies(float dt) {
                     e->state = 4;
                     e->timer = 1.60f;
                     e->aggro = true;
+                    g_arenaLocked = true;
+                    g_arenaMinX = (!strcmp(R.id, "tut_03")) ? 44.10f : (e->minX - 1.0f);
+                    g_arenaMaxX = (!strcmp(R.id, "tut_03")) ? 69.98f : (e->maxX + 1.0f);
+                    g_arenaFloorY = floorY;
                     g_shakeT = 0.65f;
                     ss_audio_sfx("roar");
                     play_bgm_if_exists("romfs:/audio/bgm_boss.ogg", true, 0.58f, "romfs:/audio/bgm_battle.ogg");
@@ -2178,60 +2235,80 @@ static void update_enemies(float dt) {
             e->timer -= dt;
             if (e->state == 4) { // Roar intro cutscene
                 e->facing = (dx >= 0) ? 1 : -1;
-                e->y += (hoverY - 1.5f - e->y) * dt * 2.5f;
+                e->y += (hoverY - e->y) * dt * 2.5f;
                 if (e->timer > 0.25f) {
                     g_shakeT = 0.12f;
                     if (((int)(e->timer * 30.0f) & 3) == 0)
                         burst_parts(e->x, e->y, 6, 12.0f, 0.35f, 2.8f, 0.0f, 235, 250, 220);
                 }
-                if (e->timer <= 0) { e->state = 0; e->timer = 0.85f / phMul; }
-            } else if (e->state == 5) { // Stunned on floor
-                e->y += (floorY - e->y) * dt * 6.0f;
-                if (e->timer <= 0) { e->state = 3; e->timer = 0.50f / phMul; }
-            } else if (e->state == 0) {
+                if (e->timer <= 0) { e->state = 0; e->timer = 0.90f / phMul; }
+            } else if (e->state == 5) { // Stunned on arena floor
+                e->y += ((floorY + 1.0f) - e->y) * dt * 6.0f;
+                if (e->timer <= 0) { e->state = 3; e->timer = 0.55f / phMul; }
+            } else if (e->state == 0) { // Hover & Move Choice (Swoop vs Ceiling Slam)
                 float targetY = (e->bossType == 1 || e->bossType == 2 || e->bossType == 3) ? floorY + 0.5f : hoverY;
-                float ny = e->y + (targetY - e->y) * dt * 2.5f + sinf(e->animT * 3.5f * phMul) * 0.04f;
+                float ny = e->y + (targetY - e->y) * dt * 2.8f + sinf(e->animT * 3.5f * phMul) * 0.04f;
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
                 e->facing = (dx >= 0) ? 1 : -1;
-                if (e->timer <= 0) { e->state = 1; e->timer = 0.48f / phMul; e->vx = 0; e->vy = 0; }
-            } else if (e->state == 1) {
+                if (e->timer <= 0) {
+                    g_bossMoveCycle++;
+                    if (e->bossType == 0 && (g_bossMoveCycle % 3 == 0)) {
+                        e->state = 7; e->timer = 0.75f / phMul; e->vx = 0; e->vy = 0;
+                    } else {
+                        e->state = 1; e->timer = 0.48f / phMul; e->vx = 0; e->vy = 0;
+                    }
+                }
+            } else if (e->state == 1) { // Swoop Antic
                 e->facing = (dx >= 0) ? 1 : -1;
                 float ny = e->y + sinf(e->animT * 32.0f) * 0.12f;
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
                 if (e->timer <= 0) {
-                    e->state = 2; e->timer = 1.25f / phMul;
-                    float dd = dist > 0.5f ? dist : 1.0f;
-                    float targetDiveY = floorY + 1.3f;
-                    e->vx = (dx / dd) * baseSpd * phMul;
-                    // True Moss Mother swoop dive: descends decisively down to arena floor height!
-                    e->vy = (targetDiveY - e->y) * (2.8f * phMul);
-                    if (e->vy > -6.0f && e->y > targetDiveY + 1.0f) e->vy = -9.5f * phMul;
+                    e->state = 2; e->timer = 1.35f / phMul;
+                    float dir = (dx >= 0) ? 1.0f : -1.0f;
+                    e->vx = dir * swoopSpd * phMul;
+                    e->vy = (swoopY - e->y) * (3.2f * phMul);
+                    if (e->vy > -7.0f && e->y > swoopY + 0.6f) e->vy = -10.5f * phMul;
                     ss_audio_sfx("dash");
                 }
-            } else if (e->state == 2) {
+            } else if (e->state == 2) { // Swoop Dive & Floor Skim
                 float nx = e->x + e->vx * dt;
-                // Swoop curve: pull down to floorY + 1.3f first, then skim across the floor!
-                float skimY = floorY + 1.3f;
-                if (e->y <= skimY + 0.3f) {
-                    e->vy = (skimY - e->y) * 6.0f;
-                }
+                if (e->y <= swoopY + 0.35f) e->vy = (swoopY - e->y) * 6.5f;
                 float ny = e->y + e->vy * dt;
-                if (ny < floorY + 0.8f) ny = floorY + 0.8f;
-                if (ny > hoverY + 4.0f) ny = hoverY + 4.0f;
+                if (ny < floorY + 1.0f) ny = floorY + 1.0f;
+                if (ny > ceilY) ny = ceilY;
                 bool hitW = (nx <= e->minX || nx >= e->maxX || room_solid(&R, (int)floorf(nx), (int)floorf(e->y)));
                 if (!hitW) e->x = nx;
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
                 if (hitW || e->timer <= 0) {
-                    e->vx = 0; e->vy = 0; e->state = 3; e->timer = 0.85f / phMul;
+                    e->vx = 0; e->vy = 0; e->state = 3; e->timer = 0.75f / phMul;
                     g_shakeT = 0.20f;
                     ss_audio_sfx("land");
                 }
-            } else {
-                // Brief low-mid recovery window so Hornet can land melee hits before Boss rises back to hoverY
-                float recY = (e->timer > 0.35f) ? (floorY + 2.4f) : hoverY;
+            } else if (e->state == 7) { // Ceiling Slam: Fly Up to Max Height (23.8)
+                e->facing = (dx >= 0) ? 1 : -1;
+                float ny = e->y + (ceilY - e->y) * dt * 6.5f;
+                if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
+                if (e->timer <= 0 || fabsf(ceilY - e->y) < 0.6f) {
+                    e->state = 8; e->timer = 0.65f / phMul;
+                    g_shakeT = 0.45f;
+                    ss_audio_sfx("land");
+                    burst_parts(e->x, ceilY + 0.5f, 20, 11.0f, 0.50f, 3.0f, 12.0f, 185, 205, 165);
+                    if ((g_bossMoveCycle / 3) % 2 == 1) {
+                        spawn_boss_rock(e->minX + 3.5f + frand01() * 3.0f, ceilY, floorY, 0.45f);
+                        spawn_boss_rock(e->homeX + (frand01() - 0.5f) * 4.0f, ceilY, floorY, 0.58f);
+                        spawn_boss_rock(e->maxX - 3.5f - frand01() * 3.0f, ceilY, floorY, 0.70f);
+                    } else {
+                        spawn_boss_crawler(e->homeX + (dx >= 0 ? -5.0f : 5.0f), ceilY - 0.5f, e->minX, e->maxX);
+                        spawn_boss_rock(P.x, ceilY, floorY, 0.50f);
+                    }
+                }
+            } else if (e->state == 8) { // Ceiling Slam Recover
+                if (e->timer <= 0) { e->state = 3; e->timer = 0.65f / phMul; }
+            } else { // State 3: Swoop/Slam Recover
+                float recY = (e->timer > 0.35f) ? (floorY + 2.6f) : hoverY;
                 float ny = e->y + (recY - e->y) * dt * 3.5f;
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
-                if (e->timer <= 0) { e->state = 0; e->timer = 0.75f / phMul; }
+                if (e->timer <= 0) { e->state = 0; e->timer = 0.85f / phMul; }
             }
         }
 
@@ -2300,6 +2377,30 @@ static void update_enemies(float dt) {
                 P.vx = 0; P.vy = 0;
                 play_anim("Death", true);
                 ss_audio_sfx("hero_die");
+            }
+        }
+    }
+    // Update falling Mossbone Stalactite rocks from Boss Ceiling Slam
+    for (int i = 0; i < MAX_BOSS_ROCKS; i++) {
+        BossRock *rk = &g_bossRocks[i];
+        if (!rk->active) continue;
+        if (rk->anticT > 0) {
+            rk->anticT -= dt;
+            if (((int)(rk->anticT * 25.0f) & 1) == 0)
+                spawn_part(rk->x + (frand01() - 0.5f) * 0.8f, rk->y, 0.0f, -3.5f, 0.25f, 2.2f, 8.0f, 195, 210, 175, 210, false);
+        } else {
+            rk->vy -= 34.0f * dt;
+            rk->y += rk->vy * dt;
+            if (!P.dying && P.invulnT <= 0 && fabsf(P.x - rk->x) < 1.0f && fabsf((P.y + 0.9f) - rk->y) < 1.1f) {
+                P.hp--; P.invulnT = 1.25f; P.bindT = 0; g_shakeT = 0.22f;
+                ss_audio_sfx("hurt");
+                if (P.hp <= 0) { P.hp = 0; P.dying = true; P.deathT = 1.1f; }
+                rk->active = false;
+                burst_parts(rk->x, rk->y, 12, 8.0f, 0.35f, 2.6f, 12.0f, 170, 185, 155);
+            } else if (rk->y <= rk->floorY + 0.4f) {
+                rk->active = false;
+                ss_audio_sfx("land");
+                burst_parts(rk->x, rk->floorY + 0.4f, 14, 7.5f, 0.38f, 2.6f, 14.0f, 165, 180, 150);
             }
         }
     }
@@ -2384,7 +2485,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         }
         if (P.bindT <= 0) {
             P.bindT = 0;
-            P.hp += 1; // Exact 1-mask heal per Bind!
+            P.hp += 3; // Authentic Silksong Bind: heals 3 masks in one burst for 9 Silk!
             if (P.hp > P.maxHp) P.hp = P.maxHp;
             P.silk = (P.silk >= PD_INIT_BIND_SILK_COST) ? (P.silk - PD_INIT_BIND_SILK_COST) : 0;
             P.bindCd = 1.20f; // Post-Bind cooldown so healing cannot be spammed!
@@ -2729,6 +2830,10 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
     float prevY = P.y;
 
     float nx = P.x + P.vx * FIXED_DT;
+    if (g_arenaLocked) {
+        if (nx < g_arenaMinX + 0.55f) { nx = g_arenaMinX + 0.55f; P.vx = 0; }
+        if (nx > g_arenaMaxX - 0.55f) { nx = g_arenaMaxX - 0.55f; P.vx = 0; }
+    }
     if (!hit_box(nx, P.y + hh, hw, hh - 0.05f)) {
         P.x = nx;
         if (P.wallStickT > 0) P.wallStickT -= FIXED_DT;
@@ -3192,6 +3297,34 @@ static void draw_top(void) {
         if (sx >= -32 && sx <= TOP_W + 32 && sy >= -48 && sy <= TOP_H + 48) {
             draw_glow(sx, sy, 0.52f, 0.68f + 0.10f * sinf(g_uiClock * 4.5f), 255, 253, 245, 145);
             cocoon_draw(g_cocoonRosaries > 0 ? "silk_cocoon_rosary" : "silk_cocoon", sx, sy, 0.95f);
+        }
+    }
+    // Render active Boss Arena Battle Gates & falling Stalactite Rocks
+    if (g_arenaLocked) {
+        float gxL = (g_arenaMinX - cx) * PPU + TOP_W / 2.0f;
+        float gxR = (g_arenaMaxX - cx) * PPU + TOP_W / 2.0f;
+        float gyB = (cy - g_arenaFloorY) * PPU + TOP_H / 2.0f;
+        float gh = 96.0f;
+        if (gxL > -24 && gxL < TOP_W + 24) {
+            C2D_DrawRectSolid(floorf(gxL - 4), floorf(gyB - gh), 0.58f, 8, gh, C2D_Color32(55, 68, 52, 235));
+            C2D_DrawRectSolid(floorf(gxL - 2), floorf(gyB - gh), 0.59f, 4, gh, C2D_Color32(145, 175, 130, 210));
+        }
+        if (gxR > -24 && gxR < TOP_W + 24) {
+            C2D_DrawRectSolid(floorf(gxR - 4), floorf(gyB - gh), 0.58f, 8, gh, C2D_Color32(55, 68, 52, 235));
+            C2D_DrawRectSolid(floorf(gxR - 2), floorf(gyB - gh), 0.59f, 4, gh, C2D_Color32(145, 175, 130, 210));
+        }
+    }
+    for (int i = 0; i < MAX_BOSS_ROCKS; i++) {
+        BossRock *rk = &g_bossRocks[i];
+        if (!rk->active) continue;
+        float rx = (rk->x - cx) * PPU + TOP_W / 2.0f;
+        float ry = (cy - rk->y) * PPU + TOP_H / 2.0f;
+        if (rx < -24 || rx > TOP_W + 24 || ry < -24 || ry > TOP_H + 24) continue;
+        if (rk->anticT > 0) draw_glow(rx, ry, 0.58f, 0.45f, 235, 248, 210, 150);
+        else {
+            int fi = spr_named(&S_ENEMY, "boss_chunk_0");
+            if (fi >= 0) spr_draw(&S_ENEMY, fi, rx, ry, (i & 1) != 0);
+            else C2D_DrawRectSolid(floorf(rx - 5), floorf(ry - 6), 0.59f, 10, 12, C2D_Color32(125, 145, 115, 255));
         }
     }
     // World Silk Buds / Spools: artwork is already baked into the room layer; add only subtle luminous silk shimmer
