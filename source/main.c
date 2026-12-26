@@ -1052,6 +1052,8 @@ static void spawn_enemies_for_room(const char *id) {
             if (strcmp(rn, id)) continue;
             bool isBoss = !strncmp(ek, "boss", 4);
             if (isBoss) {
+                // Skip non-combat ambient fly-bys (e.g. tut_02 Mossbone_Mother_Ambient) & internal 999999-HP helper receivers!
+                if (strstr(enm, "Ambient") || strstr(enm, "ambient") || strstr(enm, "Receiver") || hp >= 99999) continue;
                 if (!strcmp(id, "tut_03") && g_bossDefeated) continue;
                 Enemy *b = &g_enemies[g_nEnemies++];
                 memset(b, 0, sizeof *b);
