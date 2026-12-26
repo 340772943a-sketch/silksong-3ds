@@ -1,0 +1,33 @@
+# Copyrighted game data & build outputs — NEVER commit!
+*.romfs
+*.cia
+*.3dsx
+*.elf
+*.spr
+*.lyr
+*.room
+*.meta
+*.ogg
+*.wav
+*.bcfnt
+*.bnr
+*.icn
+*.bin
+*.dat
+
+# Build & virtual environments
+build_sd/
+build_hd/
+romfs/
+romfs_hd/
+output/
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.o
+*.d
+host/ss3ds_host
+host/ss3ds_host_hd
+.DS_Store
+Thumbs.db
