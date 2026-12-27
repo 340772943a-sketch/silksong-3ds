@@ -1286,6 +1286,8 @@ static void trigger_area_banner(const char *id) {
     }
 }
 
+static bool hit_box(float cx, float cy, float hw, float hh);
+
 static void enter_room_gate(const char *id, const char *entryGate) {
     if (!room_load(&R, id)) return;
     trigger_area_banner(id);
@@ -1303,6 +1305,23 @@ static void enter_room_gate(const char *id, const char *entryGate) {
         }
     }
     P.x = sx; P.y = sy + 0.2f; P.facing = newFacing;
+    // Universal safe gate-entry nudge: never spawn Hornet inside solid rock (e.g. bellway_03/04 fastTravel doors)
+    if (hit_box(P.x, P.y + 0.80f, 0.35f, 0.75f)) {
+        static const int DY_OFFS[] = { 0, 1, 2, -1 };
+        static const int DX_OFFS[] = { 0, 1, -1, 2, -2, 3, -3 };
+        bool nudged = false;
+        for (int yi = 0; yi < 4 && !nudged; yi++) {
+            for (int xi = 0; xi < 7 && !nudged; xi++) {
+                float tx = sx + (float)DX_OFFS[xi];
+                float ty = sy + 0.2f + (float)DY_OFFS[yi];
+                if (tx >= 1.0f && tx <= (float)R.w - 1.0f && ty >= 1.0f && ty <= (float)R.h - 2.0f &&
+                    !hit_box(tx, ty + 0.80f, 0.35f, 0.75f)) {
+                    P.x = tx; P.y = ty;
+                    nudged = true;
+                }
+            }
+        }
+    }
     P.vx = P.vy = 0; P.onGround = P.onWall = P.jumping = P.hardLanding = false;
     P.wallDir = P.airJumps = P.jumpSteps = P.jumpQueue = P.dashQueue = 0;
     P.coyoteT = P.turnT = P.dashT = P.dashCd = P.slashT = P.landT = 0;
