@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Multi-process full-world .lyr visual baker for ALL 612 playable Silksong rooms.
+Groups rooms by area prefix so each worker reuses its UnityPy AssetCache across rooms
+in the same area (5-8x faster, bounded RAM). Uses the clean pipeline:
+  - Skips water_fog / soft_masker / black_fader / remasker
+  - Converts additive caustics/light beams black->transparent
+  - Clips extreme near-camera z < -5.5 silhouettes
+  - Applies official Unity ColorCorrectionCurves LUT per room
+  - Preserves existing verified bit-packed .room files (writes .lyr only)
+"""
+import gc, json, math, os, struct, sys, time, warnings, zlib
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import numpy as np
+from PIL import Image, ImageFilter
+
+warnings.filterwarnings("ignore")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import grade as HK_GRADE
+import texpack
+import UnityPy
+from ss_build_room import AssetCache, LAYER_DEFS, TILE, S_PPU, SCENES_DIR, WORK, quat_to_z_deg, detect_unity_version
+
+ROOMS_DIR = os.path.join(WORK, "romfs", "rooms")
+CATALOG = os.path.join(WORK, "world_catalog.json")
+SKIP_KW = ('sceneborder', 'feathered edge', 'black_fader', 'black_solid',
+           'remasker', 'soft_masker', 'water_fog', 'fader', 'vignette',
+           'msk_', 'temp fog', 'haze2')
+
+def bake_one_room(scene_id, cache):
+    room_path = os.path.join(ROOMS_DIR, f"{scene_id}.room")
+    lyr_path  = os.path.join(ROOMS_DIR, f"{scene_id}.lyr")
+    scene_path = os.path.join(SCENES_DIR, f"{scene_id}.bundle")
+    if not os.path.exists(room_path) or not os.path.exists(scene_path):
+        return (scene_id, False, 0, "missing files")
+
+    # Read exact rw, rh from verified .room header
+    with open(room_path, "rb") as f:
+        hdr = f.read(16)
+    rw, rh = struct.unpack_from("<HH", hdr, 6)
+    if rw <= 0 or rh <= 0 or rw > 512 or rh > 512:
+        return (scene_id, False, 0, f"bad dims {rw}x{rh}")
+
+    env = UnityPy.load(scene_path)
+    go_tf, tf_map, go_active, go_name = {}, {}, {}, {}
+    for o in env.objects:
+        t = o.type.name
+        if t == "Transform":
+            d = o.read_typetree()
+            tf_map[o.path_id] = d
+            go_tf[d["m_GameObject"]["m_PathID"]] = o.path_id
+        elif t == "GameObject":
+            d = o.read_typetree()
+            go_active[o.path_id] = bool(d.get("m_IsActive", 1))
+            go_name[o.path_id] = d.get("m_Name", "")
+
+    active_cache = {}
+    def is_go_active(go_id):
+        if go_id in active_cache: return active_cache[go_id]
+        if not go_active.get(go_id, False):
+            active_cache[go_id] = False; return False
+        tid = go_tf.get(go_id, 0)
+        d = tf_map.get(tid)
+        if not d: active_cache[go_id] = True; return True
+        fp = d.get("m_Father", {}).get("m_PathID", 0)
+        if not fp or fp not in tf_map: active_cache[go_id] = True; return True
+        res = is_go_active(tf_map[fp]["m_GameObject"]["m_PathID"])
+        active_cache[go_id] = res
+        return res
+
+    world_cache = {}
+    def get_world(tid):
+        if tid in world_cache: return world_cache[tid]
+        d = tf_map.get(tid)
+        if not d: return (0.0, 0.0, 0.0, 1.0, 1.0, 0.0)
+        lp, ls = d["m_LocalPosition"], d["m_LocalScale"]
+        rot = quat_to_z_deg(d["m_LocalRotation"])
+        x, y, z, sx, sy = lp["x"], lp["y"], lp["z"], ls["x"], ls["y"]
+        fp = d.get("m_Father", {}).get("m_PathID", 0)
+        if fp and fp in tf_map:
+            px, py, pz, psx, psy, prot = get_world(fp)
+            rad = math.radians(prot)
+            ca, sa = math.cos(rad), math.sin(rad)
+            rx, ry = x * psx, y * psy
+            x = px + rx * ca - ry * sa
+            y = py + rx * sa + ry * ca
+            z = pz + z
+            sx *= psx; sy *= psy; rot += prot
+        res = (x, y, z, sx, sy, rot)
+        world_cache[tid] = res
+        return res
+
+    scene_grade = None
+    for o in env.objects:
+        if o.type.name == "MonoBehaviour":
+            try: md = o.read_typetree()
+            except Exception: continue
+            if "redChannel" in md and "saturation" in md:
+                sat = float(md["saturation"])
+                if not md.get("ignorePlatformSaturationModifiers", 0):
+                    sat += 0.17
+                curves = []
+                for ch in ("redChannel", "greenChannel", "blueChannel"):
+                    ks = [(float(k["time"]), float(k["value"]), float(k["inSlope"]), float(k["outSlope"]))
+                          for k in md[ch]["m_Curve"]]
+                    curves.append(ks)
+                scene_grade = (sat, curves)
+                break
+
+    sprites = []
+    for o in env.objects:
+        if o.type.name != "SpriteRenderer": continue
+        d = o.read_typetree()
+        if not d.get("m_Enabled", 1): continue
+        go_id = d["m_GameObject"]["m_PathID"]
+        gn = go_name.get(go_id, "").lower()
+        if any(k in gn for k in SKIP_KW): continue
+        if not is_go_active(go_id): continue
+        sp_info = cache.resolve_sprite(o.assets_file, d.get("m_Sprite", {}))
+        if not sp_info: continue
+        wx, wy, wz, sx, sy, rot = get_world(go_tf.get(go_id, 0))
+        if abs(sx) < 1e-4 or abs(sy) < 1e-4: continue
+        col = d.get("m_Color", {"r": 1, "g": 1, "b": 1, "a": 1})
+        if col["a"] <= 0.02: continue
+        sprites.append((wz, int(d.get("m_SortingLayerID", 0)), int(d.get("m_SortingOrder", 0)),
+                        wx, wy, sx, sy, rot, bool(d.get("m_FlipX", 0)), bool(d.get("m_FlipY", 0)),
+                        col, sp_info, gn))
+
+    cw, ch = rw * S_PPU, rh * S_PPU
+    tx = (cw + TILE - 1) // TILE
+    ty = (ch + TILE - 1) // TILE
+
+    layer_records = []
+    for lname, F, zlo, zhi, front in LAYER_DEFS:
+        lspr = [s for s in sprites if zlo <= s[0] < zhi]
+        lspr.sort(key=lambda s: (-s[0], s[1], s[2]))
+        if lname == "front":
+            lspr = [s for s in lspr if not ((s[11][0].width * abs(s[5]) / s[11][1]) * (s[11][0].height * abs(s[6]) / s[11][1]) > 250)]
+        if not lspr:
+            layer_records.append((F, 0.0, float(-rh * S_PPU), 1.0, tx, ty, texpack.FMT_RGBA4, front, []))
+            continue
+        canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        for (wz, sl, so, wx, wy, sx, sy, rot, fx, fy, col, sp_info, s_name) in lspr:
+            im, ppu, pivx, pivy = sp_info
+            k = S_PPU / ppu
+            dw = max(1, int(round(im.width * abs(sx) * k)))
+            dh = max(1, int(round(im.height * abs(sy) * k)))
+            cx_px = wx * S_PPU
+            cy_px = (rh - wy) * S_PPU
+            if cx_px + dw < 0 or cx_px - dw > cw or cy_px + dh < 0 or cy_px - dh > ch: continue
+            if dw > 2048 or dh > 2048: continue
+            sim = im.resize((dw, dh), Image.BILINEAR)
+            if (sx < 0) ^ fx: sim = sim.transpose(Image.FLIP_LEFT_RIGHT)
+            if (sy < 0) ^ fy: sim = sim.transpose(Image.FLIP_TOP_BOTTOM)
+            if any(kw in s_name for kw in ("caustic", "water_stream", "glow", "beam", "flare", "light_ray")):
+                arr = np.asarray(sim, dtype=np.float32)
+                lum = np.max(arr[..., :3], axis=-1)
+                arr[..., 3] = np.minimum(arr[..., 3], lum)
+                sim = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
+            r_c, g_c, b_c, a_c = col["r"], col["g"], col["b"], col["a"]
+            if abs(r_c - 1) > 0.02 or abs(g_c - 1) > 0.02 or abs(b_c - 1) > 0.02 or abs(a_c - 1) > 0.02:
+                arr = np.asarray(sim, dtype=np.float32)
+                arr[..., 0] *= r_c; arr[..., 1] *= g_c; arr[..., 2] *= b_c; arr[..., 3] *= a_c
+                sim = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
+            if abs(rot) > 0.5:
+                sim = sim.rotate(rot, resample=Image.BILINEAR, expand=True)
+            px = int(round(cx_px - sim.width * (pivx if abs(rot) <= 0.5 else 0.5)))
+            py = int(round(cy_px - sim.height * ((1.0 - pivy) if abs(rot) <= 0.5 else 0.5)))
+            canvas.alpha_composite(sim, (px, py))
+
+        if lname == "far_bg":
+            canvas = canvas.filter(ImageFilter.GaussianBlur(radius=1.8))
+        elif lname == "mid_bg":
+            canvas = canvas.filter(ImageFilter.GaussianBlur(radius=0.6))
+        if scene_grade is not None:
+            a_arr = np.asarray(canvas, dtype=np.float32).copy()
+            m = a_arr[..., 3] > 0
+            if m.any():
+                rgb = a_arr[m, :3] / 255.0
+                a_arr[m, :3] = HK_GRADE.apply(rgb, scene_grade) * 255.0
+                canvas = Image.fromarray(np.clip(a_arr, 0, 255).astype(np.uint8), "RGBA")
+
+        tiles = []
+        arr_full = np.asarray(canvas)
+        for tj in range(ty):
+            for ti in range(tx):
+                x0, y0 = ti * TILE, tj * TILE
+                sub = arr_full[y0:y0 + TILE, x0:x0 + TILE]
+                if sub.shape[0] < TILE or sub.shape[1] < TILE:
+                    pad = np.zeros((TILE, TILE, 4), dtype=np.uint8)
+                    pad[:sub.shape[0], :sub.shape[1]] = sub
+                    sub = pad
+                if not sub[..., 3].any(): continue
+                raw = texpack.encode(Image.fromarray(sub, "RGBA"), texpack.FMT_RGBA4)
+                comp = zlib.compress(raw, level=4)
+                tiles.append((ti, tj, comp))
+        layer_records.append((F, 0.0, float(-rh * S_PPU), 1.0, tx, ty, texpack.FMT_RGBA4, front, tiles))
+        del canvas, arr_full
+
+    with open(lyr_path, "wb") as f:
+        f.write(b"HKL2")
+        f.write(struct.pack("<HHH", len(layer_records), TILE, S_PPU))
+        for (F, x0, y0, res, ltx, lty, fmt, front, tiles) in layer_records:
+            f.write(struct.pack("<ffffHHHBB", F, x0, y0, res, ltx, lty, len(tiles), fmt, front))
+            for ti, tj, comp in tiles:
+                f.write(struct.pack("<HHI", ti, tj, len(comp)))
+                f.write(comp)
+    sz = os.path.getsize(lyr_path)
+    return (scene_id, True, sz, "")
+
+def worker_area_group(area_and_rooms):
+    area, rooms = area_and_rooms
+    detect_unity_version()
+    cab_map = json.load(open(os.path.join(WORK, "cab_index.json")))
+    cache = AssetCache(cab_map)
+    out = []
+    for rm in rooms:
+        try:
+            out.append(bake_one_room(rm, cache))
+        except Exception as e:
+            out.append((rm, False, 0, str(e)[:80]))
+        # Keep sprite cache bounded on huge areas
+        if len(cache.envs) > 24:
+            cache.envs.clear(); cache.cab_obj.clear(); cache.sprite_img.clear()
+            gc.collect()
+    cache.envs.clear(); cache.cab_obj.clear(); cache.sprite_img.clear()
+    gc.collect()
+    return (area, out)
+
+def main():
+    t0 = time.time()
+    cat = json.load(open(CATALOG))
+    all_rooms = sorted(cat["rooms"])
+    # Skip tut_02 (already freshly baked with clean pipeline)
+    todo = [r for r in all_rooms if r != "tut_02"]
+    # Group by area prefix so each worker keeps a warm AssetCache
+    groups = {}
+    for r in todo:
+        area = r.split("_")[0]
+        groups.setdefault(area, []).append(r)
+    # Split huge area groups (>25 rooms) into chunks of 20 for better load balancing
+    chunks = []
+    for area, rlist in sorted(groups.items(), key=lambda kv: -len(kv[1])):
+        for i in range(0, len(rlist), 20):
+            chunks.append((f"{area}#{i//20}", rlist[i:i+20]))
+
+    print(f"Baking {len(todo)} rooms across {len(chunks)} area chunks using 6 parallel workers...", flush=True)
+    done_cnt = 0; ok_cnt = 0; fail_cnt = 0; total_bytes = 0
+    fails = []
+    with ProcessPoolExecutor(max_workers=6) as ex:
+        futs = {ex.submit(worker_area_group, ch): ch for ch in chunks}
+        for fut in as_completed(futs):
+            area, res_list = fut.result()
+            for rm, ok, sz, err in res_list:
+                done_cnt += 1
+                if ok: ok_cnt += 1; total_bytes += sz
+                else: fail_cnt += 1; fails.append((rm, err))
+            elapsed = time.time() - t0
+            print(f"  [{done_cnt:3d}/{len(todo)}] chunk={area:16s} ok={ok_cnt} fail={fail_cnt} size={total_bytes/1024/1024:.1f}MB ({elapsed:.0f}s)", flush=True)
+
+    print(f"\nDONE! Baked {ok_cnt}/{len(todo)} rooms ({total_bytes/1024/1024:.1f} MB) in {time.time()-t0:.1f}s (fails={fail_cnt})")
+    if fails:
+        print("FAILURES:", fails[:15])
+
+if __name__ == "__main__":
+    main()

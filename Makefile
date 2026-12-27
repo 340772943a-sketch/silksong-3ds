@@ -48,6 +48,10 @@ $(BUILD):
 	@mkdir -p $@
 
 cia: all
+	@if [ ! -f $(BANNER) ] || [ ! -f $(ICON_ICN) ]; then \
+		echo "Generating missing CIA banner/icons..."; \
+		python3 tools/ss_build_banner.py --cia-dir cia; \
+	fi
 	@makerom -f cia -o $(TARGET).cia -elf $(TARGET).elf -rsf $(RSF) -icon $(ICON_ICN) -banner $(BANNER) -exefslogo -target t
 	@echo built ... $(TARGET).cia
 

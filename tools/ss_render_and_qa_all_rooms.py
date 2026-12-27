@@ -297,12 +297,12 @@ def make_contact_sheet(top_items, out_path: str):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rooms-dir", default="/home/name/workspace/ss3ds-work/romfs_hd/rooms")
-    ap.add_argument("--out-dir", default="/home/name/workspace/ss3ds-work/room_renders")
-    ap.add_argument("--report", default="/home/name/workspace/ss3ds-work/room_qa_report.json")
+    ap.add_argument("--rooms-dir", default="output/romfs_hd/rooms")
+    ap.add_argument("--out-dir", default="output/room_renders")
+    ap.add_argument("--report", default="output/room_qa_report.json")
     ap.add_argument(
         "--sheet",
-        default="/home/name/.gemini/antigravity/brain/7ec97e78-f296-422c-8911-7daee767ede3/shots/qa_top12_anomalies.png",
+        default="output/qa_top12_anomalies.png",
     )
     ap.add_argument("--workers", type=int, default=10)
     args = ap.parse_args()

@@ -217,7 +217,8 @@ static inline int morton(int x, int y) {
 
 static void texel(const C3D_Tex *t, int x, int y, float out[4]) {
     if (!t || !t->data) { out[0]=out[1]=out[2]=out[3]=0; return; }
-    if (x < 0) x = 0; if (y < 0) y = 0;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
     if (x >= t->width) x = t->width - 1;
     if (y >= t->height) y = t->height - 1;
     int tile = (y >> 3) * (t->width >> 3) + (x >> 3);
@@ -263,8 +264,10 @@ bool C2D_DrawImageAt(C2D_Image img, float x, float y, float z, const C2D_ImageTi
     int SW = g_curScreen ? 320 : 400;
     int xa = (int)floorf(x), xb = (int)ceilf(x + fabsf(w));
     int ya = (int)floorf(y), yb = (int)ceilf(y + fabsf(h));
-    if (xa < 0) xa = 0; if (xb > SW) xb = SW;
-    if (ya < 0) ya = 0; if (yb > 240) yb = 240;
+    if (xa < 0) xa = 0;
+    if (xb > SW) xb = SW;
+    if (ya < 0) ya = 0;
+    if (yb > 240) yb = 240;
     for (int py = ya; py < yb; py++) {
         float fy = (py + 0.5f - y) / fabsf(h);
         if (h < 0) fy = 1.f - fy;
@@ -292,8 +295,10 @@ bool C2D_DrawRectSolid(float x, float y, float z, float w, float h, u32 clr) {
     if (c[3] < 0.004f) return true;
     int SW = g_curScreen ? 320 : 400;
     int xa = (int)floorf(x), xb = (int)ceilf(x + w), ya = (int)floorf(y), yb = (int)ceilf(y + h);
-    if (xa < 0) xa = 0; if (xb > SW) xb = SW;
-    if (ya < 0) ya = 0; if (yb > 240) yb = 240;
+    if (xa < 0) xa = 0;
+    if (xb > SW) xb = SW;
+    if (ya < 0) ya = 0;
+    if (yb > 240) yb = 240;
     for (int py = ya; py < yb; py++)
         for (int px = xa; px < xb; px++) blend_px(px, py, c);
     return true;
@@ -304,8 +309,10 @@ bool C2D_DrawRectangle(float x, float y, float z, float w, float h, u32 c0, u32 
     if (g_skipDraw || w <= 0 || h <= 0) return true;
     int SW = g_curScreen ? 320 : 400;
     int xa = (int)floorf(x), xb = (int)ceilf(x + w), ya = (int)floorf(y), yb = (int)ceilf(y + h);
-    if (xa < 0) xa = 0; if (xb > SW) xb = SW;
-    if (ya < 0) ya = 0; if (yb > 240) yb = 240;
+    if (xa < 0) xa = 0;
+    if (xb > SW) xb = SW;
+    if (ya < 0) ya = 0;
+    if (yb > 240) yb = 240;
     u32 cc[4] = { c0, c1, c2, c3 };
     for (int py = ya; py < yb; py++) {
         float ty = (py + 0.5f - y) / h; if (ty < 0) ty = 0; if (ty > 1) ty = 1;

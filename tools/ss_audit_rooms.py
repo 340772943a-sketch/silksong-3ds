@@ -90,5 +90,5 @@ def audit_rooms(rooms_dir: str) -> int:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("rooms_dir", nargs="?", default="/home/name/workspace/ss3ds-work/romfs_hd/rooms")
+    ap.add_argument("rooms_dir", nargs="?", default="output/romfs_hd/rooms")
     sys.exit(audit_rooms(ap.parse_args().rooms_dir))

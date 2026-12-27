@@ -261,7 +261,7 @@ static float g_splashT = 2.2f;       // Official Team Cherry opening logo splash
 static float g_saveIconT = 0.0f;     // Official auto-save checkpoint indicator timer
 static float g_upgPopT = 0.0f;       // Official Spool / Mask / Ability upgrade popup timer
 static int   g_upgPopKind = 0;       // 1=spool, 2=mask, 3=skill, 4=crest/ability
-static char  g_upgPopTitle[96] = "";
+static char  g_upgPopTitle[160] = "";
 static float g_actCardT = 0.0f;      // Official Act I / II / III chapter title card timer
 static char  g_actCardNum[32] = "";
 static char  g_actCardSub[64] = "";
@@ -1499,7 +1499,7 @@ static ShopItem SHOP_ITEMS[] = {
 static bool g_shopOpen = false;
 static int  g_shopSel = 0;
 static char g_shopTitle[48] = "商人商店";
-static char g_shopMsg[96] = "";
+static char g_shopMsg[160] = "";
 static float g_shopMsgT = 0.0f;
 static bool g_dlgHasShop = false;
 

@@ -21,6 +21,8 @@ build_hd/
 romfs/
 romfs_hd/
 output/
+.ss3ds_work/
+cia/*.png
 .venv/
 venv/
 __pycache__/

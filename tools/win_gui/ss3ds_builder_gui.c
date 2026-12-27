@@ -6,8 +6,12 @@
  *   x86_64-w64-mingw32-gcc -O2 -mwindows -municode ss3ds_builder_gui.c \
  *       -lcomctl32 -lshell32 -lole32 -o Silksong3DS_RomFS_Builder.exe
  */
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>

@@ -3,34 +3,67 @@
 Silksong 3DS (ss3ds) — Cross-Platform RomFS Builder (Windows / Linux / macOS)
 License: GNU GPL v3.0
 
-Extracts textures, sprites, room layers, localization (ZH/EN/ES), and audio
-from a legally owned PC copy of Hollow Knight: Silksong and packs them into
-an external 3DS RomFS image (ss3ds.romfs for Old 3DS SD, or ss3ds_hd.romfs
-for New 3DS HD).
+Runs the full asset conversion pipeline in tools/pipeline/ against a legally
+owned PC copy of Hollow Knight: Silksong and packs an external 3DS RomFS image:
+  - ss3ds.romfs    (SD mode, Old 3DS & New 3DS)
+  - ss3ds_hd.romfs (2x HD mode, New 3DS)
 
 No copyrighted game assets are distributed with this tool.
 """
 
 import argparse
-import math
 import os
 import shutil
 import struct
 import subprocess
 import sys
-import zlib
 from pathlib import Path
 
-try:
+REQUIRED_MODULES = [
+    ("UnityPy", "UnityPy"),
+    ("PIL", "Pillow"),
+    ("numpy", "numpy"),
+    ("cryptography", "cryptography"),
+]
+
+REQUIRED_PIPELINE_SCRIPTS = [
+    "texpack.py",
+    "grade.py",
+    "ss_unpack.py",
+    "ss_unpack_world_all.py",
+    "ss_fix_waters.py",
+    "ss_extract_interactives.py",
+    "ss_extract_barriers.py",
+    "ss_extract_props_all.py",
+    "ss_build_hornet.py",
+    "ss_build_enemies.py",
+    "ss_build_world_enemies.py",
+    "ss_build_orig_ui.py",
+    "ss_build_hud_silk.py",
+    "ss_build_extra_sprites.py",
+    "ss_build_room.py",
+    "ss_bake_all_rooms.py",
+    "ss_bake_hd_rooms.py",
+    "ss_build_full_audio.py",
+    "ss_unpack_music_all.py",
+    "ss_build_videos.py",
+]
+
+
+def check_dependencies() -> None:
+    missing = []
+    for mod, pkg in REQUIRED_MODULES:
+        try:
+            __import__(mod)
+        except ImportError:
+            missing.append(pkg)
+    if missing:
+        sys.exit(
+            f"[ERROR] Missing Python packages: {', '.join(missing)}\n"
+            f"        Run: pip install -r tools/requirements.txt"
+        )
     import UnityPy
     UnityPy.config.FALLBACK_UNITY_VERSION = "6000.0.61f1"
-except ImportError:
-    sys.exit("[ERROR] UnityPy is not installed. Run: pip install -r tools/requirements.txt")
-
-try:
-    from PIL import Image
-except ImportError:
-    sys.exit("[ERROR] Pillow is not installed. Run: pip install -r tools/requirements.txt")
 
 
 # ---------------------------------------------------------------------------
@@ -63,18 +96,22 @@ def _hash_table_size(num_entries: int) -> int:
 
 def pack_romfs_dir(root_dir: Path, out_file: Path) -> None:
     """Packs `root_dir` into a standard Nintendo 3DS RomFS binary image."""
-    # Prefer mkromfs3ds if available in PATH (fastest for 1.6 GB HD builds)
+    file_count = sum(1 for p in root_dir.rglob("*") if p.is_file())
+    if file_count < 100:
+        sys.exit(
+            f"[ERROR] Refusing to pack incomplete RomFS: found only {file_count} files in {root_dir}.\n"
+            f"        Expected >= 100 converted game asset files."
+        )
+
     mkromfs = shutil.which("mkromfs3ds")
     if mkromfs:
-        print(f"[PACK] Using system mkromfs3ds -> {out_file}")
+        print(f"[PACK] Using system mkromfs3ds ({file_count} files) -> {out_file}", flush=True)
         subprocess.run([mkromfs, str(root_dir), str(out_file)], check=True)
         return
 
-    print(f"[PACK] Packing 3DS RomFS (pure Python) -> {out_file}")
-    dirs = []   # list of dicts: path, name_u16, parent_idx, children_dirs, children_files, offset
-    files = []  # list of dicts: path, name_u16, parent_idx, size, data_off, meta_off
-
-    dir_map = {}
+    print(f"[PACK] Packing 3DS RomFS (pure Python, {file_count} files) -> {out_file}", flush=True)
+    dirs = []
+    files = []
 
     def walk(cur: Path, parent_idx: int):
         idx = len(dirs)
@@ -89,7 +126,6 @@ def pack_romfs_dir(root_dir: Path, out_file: Path) -> None:
             "meta_off": 0,
         }
         dirs.append(d_ent)
-        dir_map[cur] = idx
 
         entries = sorted(cur.iterdir(), key=lambda p: p.name)
         sub_dirs = [p for p in entries if p.is_dir()]
@@ -126,7 +162,6 @@ def pack_romfs_dir(root_dir: Path, out_file: Path) -> None:
 
     walk(root_dir, -1)
 
-    # Compute metadata offsets
     dir_meta_off = 0
     for d in dirs:
         d["meta_off"] = dir_meta_off
@@ -171,7 +206,6 @@ def pack_romfs_dir(root_dir: Path, out_file: Path) -> None:
 
     out_file.parent.mkdir(parents=True, exist_ok=True)
     with open(out_file, "wb") as fp:
-        # RomFS Level 3 Header
         fp.write(struct.pack(
             "<10I",
             hdr_size,
@@ -237,46 +271,37 @@ def verify_game_dir(game_dir: Path) -> Path:
             f"[ERROR] Invalid Hollow Knight: Silksong directory: {game_dir}\n"
             f"        Expected: {aa_dir}"
         )
+    scenes_dir = aa_dir / "scenes_scenes_scenes"
+    if not scenes_dir.is_dir():
+        sys.exit(f"[ERROR] Missing scenes directory: {scenes_dir}")
+    if not (data_dir / "resources.assets").is_file():
+        sys.exit(f"[ERROR] Missing resources.assets in {data_dir}")
     return aa_dir
 
 
-def extract_localization(aa_dir: Path, stage_dir: Path) -> None:
-    """Extracts official ZH / EN / ES text tables from PC Silksong bundles."""
-    print("[1/4] Extracting official ZH / EN / ES localization tables...", flush=True)
-    for lang in ("zh", "en", "es"):
-        (stage_dir / "text" / lang).mkdir(parents=True, exist_ok=True)
-    count = 0
-    for bundle in sorted(aa_dir.glob("*local*assets*.bundle")) + sorted(aa_dir.glob("*lang*.bundle")):
-        try:
-            env = UnityPy.load(str(bundle))
-            for obj in env.objects:
-                if obj.type.name == "TextAsset":
-                    d = obj.read()
-                    nm = getattr(d, "m_Name", "")
-                    raw = d.m_Script.encode("utf-8", errors="ignore") if isinstance(d.m_Script, str) else bytes(d.m_Script)
-                    for lang in ("zh", "en", "es"):
-                        if f"_{lang}" in nm.lower() or f"{lang}_" in nm.lower():
-                            (stage_dir / "text" / lang / f"{nm}.txt").write_bytes(raw)
-                            count += 1
-        except Exception:
-            continue
-    print(f"      Extracted {count} localization sheets.", flush=True)
+def copy_tree_missing(src: Path, dst: Path) -> None:
+    if not src.is_dir():
+        return
+    for item in src.rglob("*"):
+        if item.is_file():
+            rel = item.relative_to(src)
+            target = dst / rel
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, target)
 
 
-def extract_key_bundles(aa_dir: Path, stage_dir: Path, is_hd: bool) -> None:
-    """Validates core Silksong asset bundles (sprites, HUD, enemies, rooms, audio)."""
-    print(f"[2/4] Scanning PC Silksong bundles ({'2x HD' if is_hd else '1x SD'})...", flush=True)
-    bundles = list(aa_dir.glob("*.bundle"))
-    scene_bundles = [b for b in bundles if "scenes_" in b.name.lower()]
-    audio_bundles = [b for b in bundles if "audio" in b.name.lower() or "sfx" in b.name.lower()]
-    print(f"      Found {len(bundles)} total bundles ({len(scene_bundles)} scene bundles, {len(audio_bundles)} audio bundles).", flush=True)
-
-    # Create standard ss3ds RomFS directory skeleton
-    for sub in ("gfx", "rooms", "audio", "video", "text/zh", "text/en", "text/es"):
-        (stage_dir / sub).mkdir(parents=True, exist_ok=True)
-    (stage_dir / "text" / "version.txt").write_text(
-        f"ss3ds-{'hd' if is_hd else 'sd'}-1.0\n", encoding="utf-8"
-    )
+def run_stage(pipe_dir: Path, script: str, env: dict, label: str, optional: bool = False) -> bool:
+    script_path = pipe_dir / script
+    print(f"\n==> {label} ({script})", flush=True)
+    res = subprocess.run([sys.executable, str(script_path)], env=env)
+    if res.returncode != 0:
+        msg = f"[{'WARN' if optional else 'ERROR'}] Stage failed ({res.returncode}): {script}"
+        print(msg, flush=True)
+        if not optional:
+            sys.exit(res.returncode)
+        return False
+    return True
 
 
 def main() -> None:
@@ -284,8 +309,19 @@ def main() -> None:
     ap.add_argument("--game-dir", required=True, help="Path to PC Hollow Knight Silksong folder")
     ap.add_argument("--mode", choices=("sd", "hd"), default="hd", help="sd (Old 3DS) or hd (New 3DS)")
     ap.add_argument("--out-dir", default="output", help="Output directory for .romfs")
+    ap.add_argument("--work-dir", default="", help="Optional intermediate work directory (default: <out-dir>/.ss3ds_work)")
     ap.add_argument("--stage-dir", default="", help="Optional pre-staged romfs directory to pack directly")
+    ap.add_argument("--skip-audio", action="store_true", help="Skip audio/music conversion stages")
+    ap.add_argument("--skip-video", action="store_true", help="Skip cinematic video conversion stage")
+    ap.add_argument("--check-only", action="store_true", help="Validate game dir, dependencies, bundles, and pipeline scripts only")
     args = ap.parse_args()
+
+    check_dependencies()
+
+    pipe_dir = Path(__file__).resolve().parent / "pipeline"
+    missing_scripts = [s for s in REQUIRED_PIPELINE_SCRIPTS if not (pipe_dir / s).is_file()]
+    if missing_scripts:
+        sys.exit(f"[ERROR] Missing pipeline scripts in {pipe_dir}: {', '.join(missing_scripts)}")
 
     is_hd = args.mode == "hd"
     out_dir = Path(args.out_dir).resolve()
@@ -296,15 +332,104 @@ def main() -> None:
     if args.stage_dir and Path(args.stage_dir).is_dir():
         stage_dir = Path(args.stage_dir).resolve()
         print(f"[INFO] Using pre-staged RomFS directory: {stage_dir}", flush=True)
-    else:
-        aa_dir = verify_game_dir(Path(args.game_dir).resolve())
-        stage_dir = out_dir / (".stage_hd" if is_hd else ".stage_sd")
-        stage_dir.mkdir(parents=True, exist_ok=True)
-        extract_localization(aa_dir, stage_dir)
-        extract_key_bundles(aa_dir, stage_dir, is_hd)
-        print("[3/4] Asset conversion ready.", flush=True)
+        print(f"[PACK] Packing {out_name}...", flush=True)
+        pack_romfs_dir(stage_dir, out_file)
+        sz_mb = out_file.stat().st_size / (1024 * 1024)
+        print(f"[DONE] Built {out_file} ({sz_mb:.1f} MB)", flush=True)
+        return
 
-    print(f"[4/4] Packing {out_name}...", flush=True)
+    game_dir = Path(args.game_dir).resolve()
+    aa_dir = verify_game_dir(game_dir)
+    all_bundles = list(aa_dir.rglob("*.bundle"))
+    scene_bundles = list((aa_dir / "scenes_scenes_scenes").glob("*.bundle"))
+    audio_bundles = [b for b in all_bundles if "audio" in b.name.lower() or "sfx" in b.name.lower() or "music" in b.name.lower()]
+    has_ffmpeg = bool(shutil.which("ffmpeg"))
+    print(
+        f"[CHECK] Game OK: {len(all_bundles)} total bundles "
+        f"({len(scene_bundles)} scene bundles, {len(audio_bundles)} audio bundles)",
+        flush=True,
+    )
+    print(
+        f"[CHECK] Pipeline scripts: {len(REQUIRED_PIPELINE_SCRIPTS)}/{len(REQUIRED_PIPELINE_SCRIPTS)} present | "
+        f"ffmpeg: {'found' if has_ffmpeg else 'not found (audio/video transcode will be skipped)'} | "
+        f"mkromfs3ds: {'found' if shutil.which('mkromfs3ds') else 'not found (using pure-Python packer)'}",
+        flush=True,
+    )
+    if args.check_only:
+        print("[CHECK] Validation passed.", flush=True)
+        return
+
+    work_dir = Path(args.work_dir).resolve() if args.work_dir else (out_dir / ".ss3ds_work")
+    sd_root = work_dir / "romfs"
+    hd_root = work_dir / "romfs_hd"
+    for root in (sd_root, hd_root):
+        for sub in ("gfx", "rooms", "audio", "video", "text/en", "text/es", "text/zh"):
+            (root / sub).mkdir(parents=True, exist_ok=True)
+
+    env = os.environ.copy()
+    env["SS_GAME_DIR"] = str(game_dir)
+    env["SS_WORK_DIR"] = str(work_dir)
+    env["PYTHONUNBUFFERED"] = "1"
+
+    # Stage 1: Index bundles & decrypt EN/ZH/ES localization sheets
+    run_stage(pipe_dir, "ss_unpack.py", env, "[1/7] Indexing bundles & extracting EN/ZH/ES text")
+    for lang in ("en", "es", "zh"):
+        src_t = work_dir / "text" / lang
+        if src_t.is_dir():
+            copy_tree_missing(src_t, sd_root / "text" / lang)
+
+    # Stage 2: Extract room geometry, collision, gates, spawns & fix water planes
+    run_stage(pipe_dir, "ss_unpack_world_all.py", env, "[2/7] Extracting all room geometry & gates")
+    run_stage(pipe_dir, "ss_fix_waters.py", env, "[2/7] Repairing water surface metadata", optional=True)
+
+    # Stage 3: Extract interactives, barriers & props
+    run_stage(pipe_dir, "ss_extract_interactives.py", env, "[3/7] Extracting benches, pickups & interactives")
+    run_stage(pipe_dir, "ss_extract_barriers.py", env, "[3/7] Extracting breakable barriers")
+    run_stage(pipe_dir, "ss_extract_props_all.py", env, "[3/7] Extracting room props")
+
+    # Stage 4: Extract Hornet, enemies, UI, HUD silk, cocoon & extra UI sprite sheets
+    run_stage(pipe_dir, "ss_build_hornet.py", env, "[4/7] Building Hornet sprite sheet (knight.spr)")
+    run_stage(pipe_dir, "ss_build_enemies.py", env, "[4/7] Building core enemy sprites (enemies.spr)")
+    run_stage(pipe_dir, "ss_build_world_enemies.py", env, "[4/7] Building world enemy sprites (enemies_world.spr)", optional=True)
+    run_stage(pipe_dir, "ss_build_orig_ui.py", env, "[4/7] Building original UI sprites (ss_ui.spr)")
+    run_stage(pipe_dir, "ss_build_hud_silk.py", env, "[4/7] Building HUD silk spool sprites (ss_hud_silk.spr)")
+    run_stage(pipe_dir, "ss_build_extra_sprites.py", env, "[4/7] Building cocoon & extra UI sprites")
+
+    # Stage 5: Bake SD (and 2x HD when --mode hd) room visual layers
+    run_stage(pipe_dir, "ss_bake_all_rooms.py", env, "[5/7] Baking SD room visual layers (.lyr)")
+    if is_hd:
+        run_stage(pipe_dir, "ss_bake_hd_rooms.py", env, "[5/7] Baking 2x HD room visual layers (.lyr)")
+
+    # Stage 6: Audio, music & cinematic videos (require ffmpeg)
+    if not args.skip_audio:
+        if has_ffmpeg:
+            run_stage(pipe_dir, "ss_build_full_audio.py", env, "[6/7] Converting SFX & area BGM audio", optional=True)
+            run_stage(pipe_dir, "ss_unpack_music_all.py", env, "[6/7] Unpacking full music soundtrack", optional=True)
+        else:
+            print("[WARN] ffmpeg not found — skipping audio/music transcode.", flush=True)
+    if not args.skip_video:
+        if has_ffmpeg:
+            run_stage(pipe_dir, "ss_build_videos.py", env, "[6/7] Converting cinematic videos (.hkv)", optional=True)
+        else:
+            print("[WARN] ffmpeg not found — skipping cinematic video conversion.", flush=True)
+
+    # Assemble final stage dir
+    if is_hd:
+        copy_tree_missing(sd_root / "gfx", hd_root / "gfx")
+        copy_tree_missing(sd_root / "rooms", hd_root / "rooms")
+        copy_tree_missing(sd_root / "audio", hd_root / "audio")
+        copy_tree_missing(sd_root / "video", hd_root / "video")
+        copy_tree_missing(sd_root / "text", hd_root / "text")
+        stage_dir = hd_root
+    else:
+        stage_dir = sd_root
+
+    (stage_dir / "text" / "version.txt").write_text(
+        f"ss3ds-{'hd' if is_hd else 'sd'}-1.0.1\n", encoding="utf-8"
+    )
+
+    # Stage 7: Pack final RomFS
+    print(f"\n==> [7/7] Packing {out_name}...", flush=True)
     pack_romfs_dir(stage_dir, out_file)
     sz_mb = out_file.stat().st_size / (1024 * 1024)
     print(f"[DONE] Built {out_file} ({sz_mb:.1f} MB)", flush=True)
