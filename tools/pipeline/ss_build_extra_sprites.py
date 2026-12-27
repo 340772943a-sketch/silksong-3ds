@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Extract authentic Silksong cocoon and extra UI sprites into:
+"""Extract authentic Silksong cocoon, extra UI, title, map, prop, FX, and barrier sprites into:
   - <work>/romfs/gfx/ss_cocoon.spr     (and romfs_hd/gfx/)
   - <work>/romfs/gfx/ss_extra_ui.spr   (and romfs_hd/gfx/)
+  - <work>/romfs/gfx/ss_title.spr      (and romfs_hd/gfx/)
+  - <work>/romfs/gfx/ss_maps.spr       (and romfs_hd/gfx/)
+  - <work>/romfs/gfx/ss_props.spr      (and romfs_hd/gfx/)
+  - <work>/romfs/gfx/ss_fx.spr         (and romfs_hd/gfx/)
+  - <work>/romfs/gfx/ss_barrier.spr    (and romfs_hd/gfx/)
 Uses SS_GAME_DIR and SS_WORK_DIR environment variables.
 """
+import math
 import os
 import shutil
 import struct
@@ -227,6 +233,107 @@ def main():
         hd_extra = os.path.join(WORK, "romfs_hd", "gfx", "ss_extra_ui.spr")
         os.makedirs(os.path.dirname(hd_extra), exist_ok=True)
         shutil.copy2(sd_extra, hd_extra)
+
+    def write_both(fname: str, items: list, maxsize: int = 512) -> None:
+        if not items:
+            return
+        sd_p = os.path.join(WORK, "romfs", "gfx", fname)
+        write_hksp(sd_p, items, maxsize=maxsize)
+        hd_p = os.path.join(WORK, "romfs_hd", "gfx", fname)
+        os.makedirs(os.path.dirname(hd_p), exist_ok=True)
+        shutil.copy2(sd_p, hd_p)
+
+    # 3. ss_title.spr (title_logo, title_fleur, title_bg)
+    title_items = []
+    title_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/title.spriteatlas.bundle")
+    if "title_chinese" in title_sps:
+        title_items.append(("title_logo", fit_max(title_sps["title_chinese"], 260)))
+    else:
+        menu_sps = load_bundle_sprites("scenes_scenes_scenes/menu_title.bundle")
+        for k in ("title_chinese_traditional_chinese_large",):
+            if k in menu_sps:
+                title_items.append(("title_logo", fit_max(menu_sps[k], 260)))
+                break
+    fleur_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/titlefleurs.spriteatlas.bundle")
+    for k in ("Hornet_Title_Fleur_bot0004", "Hornet_Title_Fleur_bot0000", "COS_title_fleur_bot0004", "COS_title_fleur_bot0000"):
+        if k in fleur_sps:
+            title_items.append(("title_fleur", fit_max(fleur_sps[k], 220)))
+            break
+    bg_im = Image.new("RGBA", (120, 120), (0, 0, 0, 255))
+    bg_px = bg_im.load()
+    for yy in range(120):
+        for xx in range(120):
+            dx = (xx - 60.0) / 60.0
+            dy = (yy - 60.0) / 60.0
+            t = min(1.0, math.sqrt(dx * dx + dy * dy))
+            bg_px[xx, yy] = (int(68 * (1.0 - t * 0.78)), int(14 * (1.0 - t * 0.80)), int(22 * (1.0 - t * 0.75)), 255)
+    title_items.append(("title_bg", bg_im))
+    write_both("ss_title.spr", title_items, maxsize=512)
+
+    # 4. ss_maps.spr (map_tut01, map_tut02, map_tut03, map_bonetown)
+    map_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/hornet_map.spriteatlas.bundle")
+    map_items = []
+    for src, dst, md in [
+        ("Tut_01", "map_tut01", 195),
+        ("Tut_02", "map_tut02", 232),
+        ("Tut_03", "map_tut03", 202),
+        ("Bonetown", "map_bonetown", 280),
+    ]:
+        if src in map_sps:
+            map_items.append((dst, fit_max(map_sps[src], md)))
+        else:
+            print(f"  MISS map sprite: {src}")
+    write_both("ss_maps.spr", map_items, maxsize=512)
+
+    # 5. ss_props.spr (cage, bench, grass)
+    prop_items = []
+    cage_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/cage.spriteatlas.bundle")
+    for k in ("Bonechurch_middle_bits_0013_cage_back", "Bonechurch_middle_bits_0010_cage_break"):
+        if k in cage_sps:
+            prop_items.append(("cage", fit_max(cage_sps[k], 96)))
+            break
+    bench_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/swamp_bell_bench.spriteatlas.bundle")
+    for k in ("SC_0004_bell_bench_swamp", "SC_0004_bell_bench_swamp_second"):
+        if k in bench_sps:
+            prop_items.append(("bench", fit_max(bench_sps[k], 56)))
+            break
+    # Procedural cuttable moss blade fallback (9x27)
+    gr_im = Image.new("RGBA", (9, 27), (0, 0, 0, 0))
+    gpx = gr_im.load()
+    for yy in range(27):
+        t = yy / 26.0
+        cx = 4.0 + math.sin(t * 2.2) * 1.4
+        hw = max(0.6, 2.6 * t)
+        for xx in range(9):
+            if abs(xx - cx) <= hw:
+                gpx[xx, yy] = (int(48 + 70 * (1.0 - t)), int(115 + 95 * (1.0 - t)), int(38 + 30 * (1.0 - t)), 255)
+    prop_items.append(("grass", gr_im))
+    write_both("ss_props.spr", prop_items, maxsize=256)
+
+    # 6. ss_fx.spr (glow 64x64 soft radial glow)
+    fx_im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    fpx = fx_im.load()
+    for yy in range(64):
+        for xx in range(64):
+            dx = (xx - 31.5) / 31.5
+            dy = (yy - 31.5) / 31.5
+            d = min(1.0, math.sqrt(dx * dx + dy * dy))
+            a = int(255 * ((1.0 - d) ** 2.2))
+            fpx[xx, yy] = (255, 255, 255, a)
+    write_both("ss_fx.spr", [("glow", fx_im)], maxsize=128)
+
+    # 7. ss_barrier.spr (vine_wall, vine_damaged)
+    vine_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/bay_lifeblood_vines.spriteatlas.bundle")
+    bar_items = []
+    for k in ("BW_grow_vine_010005", "BW_grow_vine_010003", "BW_grow_vine_010000"):
+        if k in vine_sps:
+            bar_items.append(("vine_wall", fit_max(vine_sps[k], 128)))
+            break
+    for k in ("BW_grow_vine_01_burst0002", "BW_grow_vine_01_burst0000", "BW_grow_vine_010002"):
+        if k in vine_sps:
+            bar_items.append(("vine_damaged", fit_max(vine_sps[k], 128)))
+            break
+    write_both("ss_barrier.spr", bar_items, maxsize=256)
 
 
 if __name__ == "__main__":

@@ -162,6 +162,9 @@ static C2D_TextBuf g_txtDraw, g_txtMeasure;
 
 static void zh_font_init(const char *path) {
     g_zhFont = C2D_FontLoad(path);
+#ifdef __3DS__
+    if (!g_zhFont) g_zhFont = C2D_FontLoadSystem(CFG_REGION_USA);
+#endif
     g_txtDraw = C2D_TextBufNew(8192);
     g_txtMeasure = C2D_TextBufNew(512);
 }
@@ -460,18 +463,18 @@ typedef struct { float x, y; bool broken; } SilkSpool;
 typedef struct { float x0, y0, x1, y1; int hp, maxHp, kind, lastSwing; float flashT; bool broken; } Barrier;
 typedef struct { float x, y; int kind, hp, lastSwing; float flashT; bool broken; } RoomProp;
 
-#define MAX_WATERS   6
+#define MAX_WATERS   16
 #define MAX_BENCHES  4
 #define MAX_GRASS    32
 #define MAX_PICKUPS  8
-#define MAX_PLATS    96
+#define MAX_PLATS    128
 #define MAX_LADDERS  16
 #define MAX_SPOOLS   16
 #define MAX_BARRIERS 16
 #define MAX_PROPS    48
 
 typedef struct {
-    char id[32];
+    char id[48];
     int w, h;
     float spawnx, spawny;
     u8 *solid;
@@ -498,14 +501,14 @@ typedef struct {
     RoomProp props[MAX_PROPS];
 } Room;
 
-static char  g_benchRoom[32] = "tut_01";
+static char  g_benchRoom[48] = "tut_01";
 static float g_benchX = 47.94f, g_benchY = 6.57f;
 static float g_benchMsgT = 0.0f;
 static bool  g_hasSave = false;
 
 // Authentic Silksong Death Silk Cocoon (persisted in save.dat!)
 static bool  g_cocoonActive = false;
-static char  g_cocoonRoom[32] = "";
+static char  g_cocoonRoom[48] = "";
 static float g_cocoonX = 0.0f, g_cocoonY = 0.0f;
 static int   g_cocoonRosaries = 0;
 
@@ -960,7 +963,7 @@ static struct {
     int silkSkillsCast, silkSkillDamage, chargeSlashes, superJumps, harpoonDashes, needolinPlays, roomsMapped, pickupsCollected;
     int bossRoars, bossPhaseMax, bossStuns, bossDefeated;
     int platLandings, ladderClimbs, spoolsBroken, shopPurchases, dialoguesOpened;
-    char lastTrans[128];
+    char lastTrans[192];
 } HMET;
 #endif
 
@@ -1680,18 +1683,18 @@ static bool save_bench_load(void) {
     FILE *f = fopen(save_path(), "rb");
     if (!f) return false;
     char magic[16] = "";
-    char rm[32] = "tut_01";
+    char rm[48] = "tut_01";
     float bx = 47.94f, by = 6.57f;
     int hp=5, maxHp=5, bMaxHp=0, silk=0, silkMax=9, nailDmg=5, spUp=0, spFr=0, mSh=0;
     int ros=0, sh=0, cr=0, ask=0, bdef=0;
     unsigned int abMask=0, tMask=0;
     int shopB[6] = {0};
-    if (fscanf(f, "%15s %31s %f %f %d %d %d %d %d %d %d %d %d %d %d %d %d %d %u %u %d %d %d %d %d %d",
+    if (fscanf(f, "%15s %47s %f %f %d %d %d %d %d %d %d %d %d %d %d %d %d %d %u %u %d %d %d %d %d %d",
                magic, rm, &bx, &by, &hp, &maxHp, &bMaxHp, &silk, &silkMax, &nailDmg,
                &spUp, &spFr, &mSh, &ros, &sh, &cr, &ask, &bdef, &abMask, &tMask,
                &shopB[0], &shopB[1], &shopB[2], &shopB[3], &shopB[4], &shopB[5]) == 26 && (!strcmp(magic, "SSSV2") || !strcmp(magic, "SSSV3"))) {
         if (!strcmp(magic, "SSSV3")) {
-            int ca = 0, cr2 = 0; char crm[32] = ""; float cx2 = 0, cy2 = 0;
+            int ca = 0, cr2 = 0; char crm[48] = ""; float cx2 = 0, cy2 = 0;
             if (fscanf(f, "%d %31s %f %f %d", &ca, crm, &cx2, &cy2, &cr2) == 5) {
                 g_cocoonActive = (ca != 0);
                 snprintf(g_cocoonRoom, sizeof g_cocoonRoom, "%s", crm);
