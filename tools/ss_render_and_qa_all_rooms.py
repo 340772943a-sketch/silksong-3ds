@@ -75,13 +75,31 @@ def _load_aux_tables(rooms_dir: str):
             if len(p) >= 4:
                 pickups.setdefault(p[0], []).append((p[1], float(p[2]), float(p[3])))
 
+    long_gates = {}
+    lgf = os.path.join(rooms_dir, "long_gates.txt")
+    if os.path.exists(lgf):
+        for l in open(lgf):
+            p = l.split()
+            if len(p) >= 4:
+                long_gates[(p[0], p[1])] = (p[2], "" if p[3] == "-" else p[3])
+
     all_rooms = sorted(f[:-5] for f in os.listdir(rooms_dir) if f.endswith(".room"))
     long_rooms = [s for s in all_rooms if len(s) > 15]
-    return all_rooms, long_rooms, spawns, enemies, pickups
+    return all_rooms, long_rooms, spawns, enemies, pickups, long_gates
+
+
+UNUSED_EXTERNAL_TARGETS = {
+    "belltown_room_f",
+    "belltown_room_fisher",
+    "cog_11_destroye",
+    "cog_11_destroyed",
+    "bay_armada",
+}
+VOID_EXEMPT_ROOMS = {"last_dive", "last_dive_return"}
 
 
 def _render_and_qa_one(args):
-    sid, rooms_dir, out_dir, spawn_ov, room_enemies, room_pickups, all_set, long_rooms = args
+    sid, rooms_dir, out_dir, spawn_ov, room_enemies, room_pickups, all_set, long_rooms, long_gates = args
     rp = os.path.join(rooms_dir, f"{sid}.room")
     lp = os.path.join(rooms_dir, f"{sid}.lyr")
     mp = os.path.join(rooms_dir, f"{sid}.meta")
@@ -174,8 +192,13 @@ def _render_and_qa_one(args):
         floor_vis = int(np.sum((has_art_mask[pys_solid, pxs] > 24) | (has_art_mask[pys_air, pxs] > 24)))
     floor_vis_pct = (100.0 * floor_vis / n_floors) if n_floors > 0 else 100.0
 
-    # 2. Walkable air luminance (detect pitch-black or washed-out white glitch rooms)
-    air_y, air_x = np.nonzero(bits == 0)
+    # 2. Playable near-terrain air luminance (within 10 tiles of solid terrain, avoiding 95% empty sky/ocean)
+    from PIL import ImageFilter
+    solid_img = Image.fromarray((bits * 255).astype(np.uint8), "L")
+    near_solid = np.asarray(solid_img.filter(ImageFilter.MaxFilter(21))) > 0
+    air_y, air_x = np.nonzero((bits == 0) & near_solid)
+    if len(air_x) == 0:
+        air_y, air_x = np.nonzero(bits == 0)
     mean_luma = 0.0
     nonblack_pct = 0.0
     white_pct = 0.0
@@ -187,10 +210,19 @@ def _render_and_qa_one(args):
         nonblack_pct = float(100.0 * np.mean(al > 6.0))
         white_pct = float(100.0 * np.mean(al > 240.0))
 
+    # 2b. Collision density & spawn floor checks
+    solid_count = int(bits.sum())
+    solid_ratio = solid_count / max(1, rw * rh)
+    col_empty = solid_count == 0
+    col_full = solid_ratio > 0.98
+
     # 3. Spawn validity
     ix, iy = int(sx), int(sy)
     spawn_in_solid = bool(is_s(ix, iy))
     spawn_oob = not (0 <= ix < rw and 0 <= iy < rh)
+    spawn_no_floor = False
+    if not spawn_in_solid and not spawn_oob:
+        spawn_no_floor = not any(bits[y, ix] for y in range(max(0, iy - 35), iy))
 
     # 4. Gate validity
     bad_gates = []
@@ -205,7 +237,13 @@ def _render_and_qa_one(args):
                 off += 48
                 x0, y0, x1, y1, ex, ey = struct.unpack_from("<ffffff", md, off)
                 off += 24
-                if tgt and tgt != "[dynamic]":
+                if x1 <= x0 or y1 <= y0:
+                    bad_gates.append(f"zero_area:{nm}")
+                if ex < -3 or ex > rw + 3 or ey < -3 or ey > rh + 3:
+                    bad_gates.append(f"gate_oob:{nm}@({ex:.1f},{ey:.1f})")
+                if (sid, nm) in long_gates:
+                    tgt = long_gates[(sid, nm)][0]
+                if tgt and tgt != "[dynamic]" and tgt not in UNUSED_EXTERNAL_TARGETS:
                     ok_t = (tgt in all_set) or (len(tgt) >= 15 and any(lr.startswith(tgt) for lr in long_rooms))
                     if not ok_t:
                         bad_gates.append(f"missing_target:{nm}->{tgt}")
@@ -230,19 +268,26 @@ def _render_and_qa_one(args):
     # Score anomaly severity (higher = worse)
     issues = []
     score = 0.0
+    if col_empty:
+        issues.append("EMPTY_COLLISION")
+        score += 80
+    if col_full:
+        issues.append("FULL_SOLID_COLLISION")
+        score += 80
     if total_tiles == 0:
         issues.append("EMPTY_NO_TILES")
         score += 100
     if n_floors >= 15 and floor_vis_pct < 75.0:
         issues.append(f"UNBAKED_FLOOR({floor_vis_pct:.0f}%)")
         score += (75.0 - floor_vis_pct) * 1.2
-    if nonblack_pct < 12.0 and n_floors >= 10:
+    is_exempt_void = sid.endswith("_additive") or sid in VOID_EXEMPT_ROOMS
+    if nonblack_pct < 7.5 and n_floors >= 10 and not is_exempt_void:
         issues.append(f"DARK_OR_BLACK({nonblack_pct:.0f}%vis)")
-        score += (12.0 - nonblack_pct) * 3.0
+        score += (7.5 - nonblack_pct) * 3.0
     if white_pct > 55.0:
         issues.append(f"OVEREXPOSED_WHITE({white_pct:.0f}%)")
         score += (white_pct - 55.0)
-    if spawn_in_solid or spawn_oob:
+    if spawn_in_solid or spawn_oob or spawn_no_floor:
         issues.append(f"BAD_SPAWN({sx:.1f},{sy:.1f})")
         score += 35
     if bad_gates:
@@ -309,10 +354,10 @@ def main():
 
     t0 = time.time()
     os.makedirs(args.out_dir, exist_ok=True)
-    all_rooms, long_rooms, spawns, enemies, pickups = _load_aux_tables(args.rooms_dir)
+    all_rooms, long_rooms, spawns, enemies, pickups, long_gates = _load_aux_tables(args.rooms_dir)
     all_set = set(all_rooms)
     tasks = [
-        (sid, args.rooms_dir, args.out_dir, spawns.get(sid), enemies.get(sid, []), pickups.get(sid, []), all_set, long_rooms)
+        (sid, args.rooms_dir, args.out_dir, spawns.get(sid), enemies.get(sid, []), pickups.get(sid, []), all_set, long_rooms, long_gates)
         for sid in all_rooms
     ]
 

@@ -63,9 +63,12 @@ def bake_one_room_hd(scene_id, cache):
             go_active[o.path_id] = bool(d.get("m_IsActive", 1))
             go_name[o.path_id] = d.get("m_Name", "")
 
+    FORCE_ACTIVE_CONTAINERS = {"End Scenery", "Hive Scenery", "Deepnest Scenery", "Entry Scenery", "Ascent Set", "Initial"}
     active_cache = {}
     def is_go_active(go_id):
         if go_id in active_cache: return active_cache[go_id]
+        if go_name.get(go_id, "") in FORCE_ACTIVE_CONTAINERS:
+            active_cache[go_id] = True; return True
         if not go_active.get(go_id, False):
             active_cache[go_id] = False; return False
         tid = go_tf.get(go_id, 0)

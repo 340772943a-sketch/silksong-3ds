@@ -43,6 +43,38 @@ static bool resolve_gate_target(const char *raw, char *out, size_t outSz) {
     return false;
 }
 
+static bool resolve_gate_full(const char *srcRoom, const char *gateName,
+                              const char *rawTarget, const char *rawEntry,
+                              char *outTarget, size_t outTargetSz,
+                              char *outEntry, size_t outEntrySz) {
+    FILE *lg = fopen("romfs:/rooms/long_gates.txt", "rb");
+    if (lg) {
+        char line[192], s[48], gn[32], t[48], e[40];
+        while (fgets(line, sizeof line, lg)) {
+            if (sscanf(line, "%47s %31s %47s %39s", s, gn, t, e) == 4) {
+                if (!strcmp(s, srcRoom) && !strcmp(gn, gateName)) {
+                    fclose(lg);
+                    char p[96];
+                    struct stat st;
+                    snprintf(p, sizeof p, "romfs:/rooms/%s.room", t);
+                    if (stat(p, &st) == 0) {
+                        snprintf(outTarget, outTargetSz, "%s", t);
+                        snprintf(outEntry, outEntrySz, "%s", (e[0] == '-' && e[1] == '\0') ? "" : e);
+                        return true;
+                    }
+                    break;
+                }
+            }
+        }
+        fclose(lg);
+    }
+    if (resolve_gate_target(rawTarget, outTarget, outTargetSz)) {
+        snprintf(outEntry, outEntrySz, "%s", rawEntry ? rawEntry : "");
+        return true;
+    }
+    return false;
+}
+
 #ifdef SS_HD
 #define SS3DS_DATAFILE "ss3ds_hd.romfs"
 #else
@@ -1881,9 +1913,8 @@ static void check_room_gates(void) {
         if (!strncmp(g->name, "door", 4)) continue;
         // Tight doorway trigger box (no premature 2.2-unit early suction!)
         if (P.x >= g->x0 - 0.35f && P.x <= g->x1 + 0.35f && P.y >= g->y0 - 0.40f && P.y <= g->y1 + 0.50f) {
-            char tgt[40], ent[16];
-            if (resolve_gate_target(g->target, tgt, sizeof tgt) && strcmp(tgt, R.id) != 0) {
-                snprintf(ent, sizeof ent, "%s", g->entry);
+            char tgt[48], ent[40];
+            if (resolve_gate_full(R.id, g->name, g->target, g->entry, tgt, sizeof tgt, ent, sizeof ent) && strcmp(tgt, R.id) != 0) {
                 if (!strcmp(tgt, "song_01")) { start_act_card(2, "song_01"); return; }
                 if (!strcmp(tgt, "abyss_01")) { start_act_card(3, "abyss_01"); return; }
 #ifdef __HOST__
@@ -4673,9 +4704,8 @@ int main(void) {
                                 Gate *g = &R.gates[i];
                                 if (!g->target[0] || strncmp(g->name, "door", 4) != 0) continue;
                                 if (P.x >= g->x0 - 1.2f && P.x <= g->x1 + 1.2f && P.y >= g->y0 - 1.0f && P.y <= g->y1 + 1.5f) {
-                                    char tgt[40], ent[16];
-                                    if (resolve_gate_target(g->target, tgt, sizeof tgt) && strcmp(tgt, R.id) != 0) {
-                                        snprintf(ent, sizeof ent, "%s", g->entry);
+                                    char tgt[48], ent[40];
+                                    if (resolve_gate_full(R.id, g->name, g->target, g->entry, tgt, sizeof tgt, ent, sizeof ent) && strcmp(tgt, R.id) != 0) {
                                         enter_room_gate(tgt, ent);
                                         acted = true;
                                         break;

@@ -35,6 +35,7 @@ REQUIRED_PIPELINE_SCRIPTS = [
     "ss_extract_interactives.py",
     "ss_extract_barriers.py",
     "ss_extract_props_all.py",
+    "ss_extract_long_gates.py",
     "ss_build_hornet.py",
     "ss_build_enemies.py",
     "ss_build_world_enemies.py",
@@ -386,6 +387,7 @@ def main() -> None:
     run_stage(pipe_dir, "ss_extract_interactives.py", env, "[3/7] Extracting benches, pickups & interactives")
     run_stage(pipe_dir, "ss_extract_barriers.py", env, "[3/7] Extracting breakable barriers")
     run_stage(pipe_dir, "ss_extract_props_all.py", env, "[3/7] Extracting room props")
+    run_stage(pipe_dir, "ss_extract_long_gates.py", env, "[3/7] Extracting full long gate mappings")
 
     # Stage 4: Extract Hornet, enemies, UI, HUD silk, cocoon & extra UI sprite sheets
     run_stage(pipe_dir, "ss_build_hornet.py", env, "[4/7] Building Hornet sprite sheet (knight.spr)")
