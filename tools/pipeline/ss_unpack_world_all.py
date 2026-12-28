@@ -10,9 +10,18 @@ Extracts for every playable scene (without slow .lyr PNG rendering):
   - romfs/rooms/pickups.txt    (ability/crest/silk-skill pickup locations)
   - ss3ds-work/world_catalog.json (full inventory of playable rooms, enemies, elites, bosses)
 """
-import os, sys, glob, json, struct, warnings
+import os, sys, glob, json, math, struct, warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import UnityPy
+
+def quat_to_z_deg(q):
+    if isinstance(q, dict):
+        qx, qy, qz, qw = q.get("x", 0.0), q.get("y", 0.0), q.get("z", 0.0), q.get("w", 1.0)
+    else:
+        qx, qy, qz, qw = getattr(q, "x", 0.0), getattr(q, "y", 0.0), getattr(q, "z", 0.0), getattr(q, "w", 1.0)
+    siny = 2.0 * (qw * qz + qx * qy)
+    cosy = 1.0 - 2.0 * (qy * qy + qz * qz)
+    return math.degrees(math.atan2(siny, cosy))
 
 warnings.filterwarnings("ignore")
 UnityPy.config.FALLBACK_UNITY_VERSION = '6000.0.61f1'
@@ -197,7 +206,9 @@ def process_scene(bp):
             tr[o.path_id] = (
                 d["m_LocalPosition"]["x"], d["m_LocalPosition"]["y"],
                 d["m_LocalScale"]["x"], d["m_LocalScale"]["y"],
-                d["m_Father"]["m_PathID"]
+                quat_to_z_deg(d["m_LocalRotation"]),
+                d["m_Father"]["m_PathID"],
+                d["m_GameObject"]["m_PathID"]
             )
         elif t == "BoxCollider2D":
             d = o.read_typetree()
@@ -206,18 +217,43 @@ def process_scene(bp):
                 d["m_Size"]["x"], d["m_Size"]["y"]
             )
 
+    world_cache = {}
+    def get_world(tid, depth=0):
+        if tid in world_cache:
+            return world_cache[tid]
+        if not tid or tid not in tr or depth > 64:
+            return (0.0, 0.0, 1.0, 1.0, 0.0)
+        x, y, sx, sy, rot, par, _ = tr[tid]
+        if par and par in tr:
+            px, py, psx, psy, prot = get_world(par, depth + 1)
+            rad = math.radians(prot)
+            ca, sa = math.cos(rad), math.sin(rad)
+            rx = (x * psx) * ca - (y * psy) * sa
+            ry = (x * psx) * sa + (y * psy) * ca
+            x, y = px + rx, py + ry
+            sx *= psx; sy *= psy; rot += prot
+        res = (x, y, sx, sy, rot)
+        world_cache[tid] = res
+        return res
+
     def wpos_scale(gid):
-        x = y = 0.0; sx = sy = 1.0; cur = go_tf.get(gid, 0); seen = set()
-        while cur and cur in tr and cur not in seen:
-            seen.add(cur); lx, ly, lsx, lsy, par = tr[cur]
-            x = x * lsx + lx; y = y * lsy + ly
-            sx *= lsx; sy *= lsy
-            cur = par
+        x, y, sx, sy, _ = get_world(go_tf.get(gid, 0))
         return x, y, sx, sy
 
     def wpos(gid):
-        x, y, _, _ = wpos_scale(gid)
+        x, y, _, _, _ = get_world(go_tf.get(gid, 0))
         return x, y
+
+    def is_black_thread(gid):
+        cur = go_tf.get(gid, 0); seen = set()
+        while cur and cur in tr and cur not in seen:
+            seen.add(cur)
+            g2 = tr[cur][6]
+            nm2 = gos.get(g2, "")
+            if "Black Thread World" in nm2:
+                return True
+            cur = tr[cur][5]
+        return False
 
     waters, benches, enemies, locks, gates, pickups = [], [], [], [], [], []
     dc = (0.58, 0.63, 0.65, 0.78)
@@ -231,6 +267,7 @@ def process_scene(bp):
             gid = d["m_GameObject"]["m_PathID"]
             nm = gos.get(gid, "").lower()
             if "surface water" in nm:
+                if is_black_thread(gid): continue
                 wx, wy, wsx, wsy = wpos_scale(gid)
                 ox, oy, bx, by = d["m_Offset"]["x"], d["m_Offset"]["y"], d["m_Size"]["x"], d["m_Size"]["y"]
                 cx = wx + ox * wsx
@@ -245,10 +282,12 @@ def process_scene(bp):
         if o.type.name == "GameObject":
             nm = gos[o.path_id]
             if nm == "RestBench":
+                if is_black_thread(o.path_id): continue
                 wx, wy = wpos(o.path_id)
                 if 1.0 <= wx <= rw - 1.0 and 1.0 <= wy <= rh - 1.0:
                     benches.append((wx, wy))
             elif any(k in nm.lower() for k in ("ability pickup", "crest pickup", "silk heart", "weaver shrine", "brolly", "walljump", "double jump", "swift step", "silkspear")):
+                if is_black_thread(o.path_id): continue
                 wx, wy = wpos(o.path_id)
                 if 1.0 <= wx <= rw - 1.0 and 1.0 <= wy <= rh - 1.0:
                     pickups.append((nm.replace(" ", "_")[:31], wx, wy))
@@ -259,6 +298,8 @@ def process_scene(bp):
                 continue
             if "hp" in d and ("smallGeoDrops" in d or "shellShardDrops" in d or "initHp" in d):
                 gid = d["m_GameObject"]["m_PathID"]
+                if is_black_thread(gid):
+                    continue
                 gn = gos.get(gid, "Enemy")
                 if any(skip in gn.lower() for skip in ("corpse", "cocoon", "summon", "blocker", "dummy")):
                     continue
@@ -289,6 +330,8 @@ def process_scene(bp):
                     locks.append((x0, y0, x1, y1))
             elif "targetScene" in d and "entryPoint" in d:
                 gid = d["m_GameObject"]["m_PathID"]
+                if is_black_thread(gid):
+                    continue
                 gn = gos.get(gid, "").strip()
                 if not gn or "firstEntry" in gn or "firstExit" in gn:
                     continue

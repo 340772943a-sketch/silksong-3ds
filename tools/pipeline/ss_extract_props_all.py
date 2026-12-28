@@ -9,9 +9,18 @@
 Writes romfs_hd/rooms/props.txt and romfs/rooms/props.txt:
   room kind x y
 """
-import glob, os, shutil, struct, warnings
+import glob, math, os, shutil, struct, warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import UnityPy
+
+def quat_to_z_deg(q):
+    if isinstance(q, dict):
+        qx, qy, qz, qw = q.get("x", 0.0), q.get("y", 0.0), q.get("z", 0.0), q.get("w", 1.0)
+    else:
+        qx, qy, qz, qw = getattr(q, "x", 0.0), getattr(q, "y", 0.0), getattr(q, "z", 0.0), getattr(q, "w", 1.0)
+    siny = 2.0 * (qw * qz + qx * qy)
+    cosy = 1.0 - 2.0 * (qy * qy + qz * qz)
+    return math.degrees(math.atan2(siny, cosy))
 
 warnings.filterwarnings("ignore")
 UnityPy.config.FALLBACK_UNITY_VERSION = '6000.0.61f1'
@@ -61,31 +70,48 @@ def scan_scene(args):
             try:
                 d = obj.read()
                 lp, ls = d.m_LocalPosition, d.m_LocalScale
+                lr = getattr(d, "m_LocalRotation", None)
+                rot = quat_to_z_deg(lr) if lr is not None else 0.0
                 par = d.m_Father.path_id if d.m_Father else 0
                 gid = d.m_GameObject.path_id if d.m_GameObject else 0
-                trs[obj.path_id] = (lp.x, lp.y, ls.x, ls.y, par, gid)
+                trs[obj.path_id] = (lp.x, lp.y, ls.x, ls.y, rot, par, gid)
                 go_to_tr[gid] = obj.path_id
             except Exception:
                 pass
 
+    world_cache = {}
+    def get_world(tid, depth=0):
+        if tid in world_cache:
+            return world_cache[tid]
+        if not tid or tid not in trs or depth > 64:
+            return (0.0, 0.0, 1.0, 1.0, 0.0)
+        x, y, sx, sy, rot, par, _ = trs[tid]
+        if par and par in trs:
+            px, py, psx, psy, prot = get_world(par, depth + 1)
+            rad = math.radians(prot)
+            ca, sa = math.cos(rad), math.sin(rad)
+            rx = (x * psx) * ca - (y * psy) * sa
+            ry = (x * psx) * sa + (y * psy) * ca
+            x, y = px + rx, py + ry
+            sx *= psx; sy *= psy; rot += prot
+        res = (x, y, sx, sy, rot)
+        world_cache[tid] = res
+        return res
+
     def wpos(gid):
-        tid = go_to_tr.get(gid, 0)
-        chain, seen = [], set()
-        while tid and tid in trs and tid not in seen:
-            seen.add(tid); chain.append(trs[tid]); tid = trs[tid][4]
-        x = y = 0.0; sx = sy = 1.0
-        for lx, ly, lsx, lsy, _, _ in reversed(chain):
-            x += lx * sx; y += ly * sy; sx *= lsx; sy *= lsy
-        return x, y
+        wx, wy, _, _, _ = get_world(go_to_tr.get(gid, 0))
+        return wx, wy
 
     def is_active_chain(gid):
         tid = go_to_tr.get(gid, 0)
         seen = set()
         while tid and tid in trs and tid not in seen:
             seen.add(tid)
-            g = trs[tid][5]
-            if g in gos and not gos[g][2]: return False
-            tid = trs[tid][4]
+            g = trs[tid][6]
+            if g in gos and not gos[g][2]:
+                if gos[g][0] != "Normal World":
+                    return False
+            tid = trs[tid][5]
         return True
 
     props = []

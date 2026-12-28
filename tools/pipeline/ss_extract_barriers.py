@@ -3,9 +3,18 @@
 Writes romfs_hd/rooms/barriers.txt and romfs/rooms/barriers.txt:
   room x0 y0 x1 y1 hp kind  (kind: 0=vine, 1=wall/bone/silk)
 """
-import glob, os, shutil, struct, warnings
+import glob, math, os, shutil, struct, warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import UnityPy
+
+def quat_to_z_deg(q):
+    if isinstance(q, dict):
+        qx, qy, qz, qw = q.get("x", 0.0), q.get("y", 0.0), q.get("z", 0.0), q.get("w", 1.0)
+    else:
+        qx, qy, qz, qw = getattr(q, "x", 0.0), getattr(q, "y", 0.0), getattr(q, "z", 0.0), getattr(q, "w", 1.0)
+    siny = 2.0 * (qw * qz + qx * qy)
+    cosy = 1.0 - 2.0 * (qy * qy + qz * qz)
+    return math.degrees(math.atan2(siny, cosy))
 
 warnings.filterwarnings("ignore")
 UnityPy.config.FALLBACK_UNITY_VERSION = '6000.0.61f1'
@@ -43,31 +52,44 @@ def scan_scene(args):
             try:
                 d = obj.read()
                 lp, ls = d.m_LocalPosition, d.m_LocalScale
+                lr = getattr(d, "m_LocalRotation", None)
+                rot = quat_to_z_deg(lr) if lr is not None else 0.0
                 par = d.m_Father.path_id if d.m_Father else 0
                 gid = d.m_GameObject.path_id if d.m_GameObject else 0
-                trs[obj.path_id] = (lp.x, lp.y, ls.x, ls.y, par, gid)
+                trs[obj.path_id] = (lp.x, lp.y, ls.x, ls.y, rot, par, gid)
                 go_to_tr[gid] = obj.path_id
             except Exception:
                 pass
 
-    def wpos_scale(gid):
-        tid = go_to_tr.get(gid, 0)
-        chain, seen = [], set()
-        while tid and tid in trs and tid not in seen:
-            seen.add(tid); chain.append(trs[tid]); tid = trs[tid][4]
-        x = y = 0.0; sx = sy = 1.0
-        for lx, ly, lsx, lsy, _, _ in reversed(chain):
-            x += lx * sx; y += ly * sy; sx *= lsx; sy *= lsy
-        return x, y, sx, sy
+    world_cache = {}
+    def get_world(tid, depth=0):
+        if tid in world_cache:
+            return world_cache[tid]
+        if not tid or tid not in trs or depth > 64:
+            return (0.0, 0.0, 1.0, 1.0, 0.0)
+        x, y, sx, sy, rot, par, _ = trs[tid]
+        if par and par in trs:
+            px, py, psx, psy, prot = get_world(par, depth + 1)
+            rad = math.radians(prot)
+            ca, sa = math.cos(rad), math.sin(rad)
+            rx = (x * psx) * ca - (y * psy) * sa
+            ry = (x * psx) * sa + (y * psy) * ca
+            x, y = px + rx, py + ry
+            sx *= psx; sy *= psy; rot += prot
+        res = (x, y, sx, sy, rot)
+        world_cache[tid] = res
+        return res
 
     def is_active_chain(gid):
         tid = go_to_tr.get(gid, 0)
         seen = set()
         while tid and tid in trs and tid not in seen:
             seen.add(tid)
-            g = trs[tid][5]
-            if g in gos and not gos[g][2]: return False
-            tid = trs[tid][4]
+            g = trs[tid][6]
+            if g in gos and not gos[g][2]:
+                if gos[g][0] != "Normal World":
+                    return False
+            tid = trs[tid][5]
         return True
 
     bars = []
@@ -87,14 +109,22 @@ def scan_scene(args):
                 continue
             if not any(k in low for k in BARRIER_KW):
                 continue
-            wx, wy, sx, sy = wpos_scale(gid)
+            wx, wy, sx, sy, rot = get_world(go_to_tr.get(gid, 0))
             ox = tt.get("m_Offset", {}).get("x", 0.0)
             oy = tt.get("m_Offset", {}).get("y", 0.0)
-            bw = abs(tt.get("m_Size", {}).get("x", 0.0) * sx)
-            bh = abs(tt.get("m_Size", {}).get("y", 0.0) * sy)
-            cx = wx + ox * sx; cy = wy + oy * sy
-            x0, x1 = cx - bw * 0.5, cx + bw * 0.5
-            y0, y1 = cy - bh * 0.5, cy + bh * 0.5
+            hx = tt.get("m_Size", {}).get("x", 0.0) * 0.5
+            hy = tt.get("m_Size", {}).get("y", 0.0) * 0.5
+            rad = math.radians(rot)
+            ca, sa = math.cos(rad), math.sin(rad)
+            xs, ys = [], []
+            for dx in (-hx, hx):
+                for dy in (-hy, hy):
+                    lx = (ox + dx) * sx; ly = (oy + dy) * sy
+                    xs.append(wx + lx * ca - ly * sa)
+                    ys.append(wy + lx * sa + ly * ca)
+            x0, x1 = min(xs), max(xs)
+            y0, y1 = min(ys), max(ys)
+            bw, bh = x1 - x0, y1 - y0
             if bw >= 0.4 and bh >= 1.2 and bw <= 10.0 and bh <= 16.0 and x1 > 0.5 and x0 < rw - 0.5 and y1 > 0.5 and y0 < rh - 0.5:
                 kind = 0 if ("vine" in low or "bramble" in low or "moss" in low) else 1
                 hp = 2 if kind == 0 else 3
