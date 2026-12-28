@@ -3,8 +3,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef __3DS__
+#include <3ds.h>
+#endif
 
-SsLang g_lang = LANG_ZH;
+SsLang g_lang = LANG_EN;
 
 static const char *LANG_DIRS[LANG_COUNT]  = { "zh", "en", "es" };
 static const char *LANG_NAMES[LANG_COUNT] = { "简体中文", "English", "Español" };
@@ -93,6 +96,17 @@ static SheetCache *load_sheet(const char *sheet) {
 }
 
 void ss_lang_init(void) {
+#ifdef __3DS__
+    if (R_SUCCEEDED(cfguInit())) {
+        u8 sysLang = CFG_LANGUAGE_EN;
+        if (R_SUCCEEDED(CFGU_GetSystemLanguage(&sysLang))) {
+            if (sysLang == CFG_LANGUAGE_ZH || sysLang == CFG_LANGUAGE_TW) g_lang = LANG_ZH;
+            else if (sysLang == CFG_LANGUAGE_ES) g_lang = LANG_ES;
+            else g_lang = LANG_EN;
+        }
+        cfguExit();
+    }
+#endif
     FILE *f = fopen("sdmc:/3ds/ss3ds/settings.txt", "rb");
     if (f) {
         char line[64];
