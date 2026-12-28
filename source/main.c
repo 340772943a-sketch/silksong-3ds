@@ -156,9 +156,119 @@ static u8 *read_all(const char *path, size_t *out_sz) {
     return b;
 }
 
-/* ==================== Chinese BCFNT Font ==================== */
+/* ==================== Chinese BCFNT Font & User Settings ==================== */
 static C2D_Font g_zhFont;
 static C2D_TextBuf g_txtDraw, g_txtMeasure;
+
+static const float FONT_SCALES[5] = { 0.85f, 1.00f, 1.15f, 1.30f, 1.45f };
+static int   g_fontSizeIdx = 1; /* default 100% */
+static float g_fontScale   = 1.00f;
+
+typedef enum {
+    ACT_JUMP = 0, ACT_ATTACK, ACT_BIND, ACT_DASH, ACT_SKILL, ACT_ABILITY, ACT_TOOL, ACT_COUNT
+} BindAction;
+static const u32 DEFAULT_BINDS[ACT_COUNT] = {
+    KEY_B, KEY_Y, KEY_A, KEY_R, KEY_X, KEY_L, KEY_ZR
+};
+static const u32 REMAPPABLE_KEYS[8] = {
+    KEY_A, KEY_B, KEY_X, KEY_Y, KEY_L, KEY_R, KEY_ZL, KEY_ZR
+};
+static u32 g_binds[ACT_COUNT] = {
+    KEY_B, KEY_Y, KEY_A, KEY_R, KEY_X, KEY_L, KEY_ZR
+};
+
+static bool g_pauseOpen  = false;
+static int  g_pausePage  = 0;   /* 0 = Main Pause & Settings, 1 = Key Bindings */
+static int  g_pauseSel   = 0;   /* 0..5 on page 0 */
+static int  g_bindSel    = 0;   /* 0..7 on page 1 */
+static bool g_rebindWait = false;
+
+static const char *key_btn_name(u32 mask) {
+    if (mask == KEY_A)  return "A";
+    if (mask == KEY_B)  return "B";
+    if (mask == KEY_X)  return "X";
+    if (mask == KEY_Y)  return "Y";
+    if (mask == KEY_L)  return "L";
+    if (mask == KEY_R)  return "R";
+    if (mask == KEY_ZL) return "ZL";
+    if (mask == KEY_ZR) return "ZR";
+    return "?";
+}
+
+static bool key_is_valid_bind(u32 mask) {
+    for (int i = 0; i < 8; i++) if (REMAPPABLE_KEYS[i] == mask) return true;
+    return false;
+}
+
+static bool key_is_bound(u32 mask) {
+    for (int i = 0; i < ACT_COUNT; i++) if (g_binds[i] == mask) return true;
+    return false;
+}
+
+static void bind_set_swap(int act, u32 newKey) {
+    if (act < 0 || act >= ACT_COUNT || !key_is_valid_bind(newKey)) return;
+    if (g_binds[act] == newKey) return;
+    for (int j = 0; j < ACT_COUNT; j++) {
+        if (j != act && g_binds[j] == newKey) {
+            g_binds[j] = g_binds[act];
+            break;
+        }
+    }
+    g_binds[act] = newKey;
+}
+
+static void binds_reset_defaults(void) {
+    for (int i = 0; i < ACT_COUNT; i++) g_binds[i] = DEFAULT_BINDS[i];
+}
+
+static const char *settings_path(void) {
+#ifdef __HOST__
+    const char *env = getenv("SS_SETTINGS_FILE");
+    return (env && *env) ? env : "/tmp/ss3ds_host_settings.txt";
+#else
+    return "sdmc:/3ds/ss3ds/settings.txt";
+#endif
+}
+
+static void settings_save(void) {
+#ifndef __HOST__
+    mkdir("sdmc:/3ds", 0777);
+    mkdir("sdmc:/3ds/ss3ds", 0777);
+#endif
+    FILE *f = fopen(settings_path(), "wb");
+    if (!f) return;
+    fprintf(f, "lang %d\n", (int)g_lang);
+    fprintf(f, "font %d\n", g_fontSizeIdx);
+    for (int i = 0; i < ACT_COUNT; i++) fprintf(f, "bind %d %u\n", i, (unsigned)g_binds[i]);
+    fclose(f);
+}
+
+static void settings_load(void) {
+    FILE *f = fopen(settings_path(), "rb");
+    if (!f) return;
+    char line[96];
+    u32 pending[ACT_COUNT];
+    bool hasPending[ACT_COUNT] = { false };
+    while (fgets(line, sizeof line, f)) {
+        int lv = 0, fv = 0, act = 0;
+        unsigned key = 0;
+        if (sscanf(line, "lang %d", &lv) == 1 && lv >= 0 && lv < LANG_COUNT) {
+            ss_lang_set((SsLang)lv);
+        } else if (sscanf(line, "font %d", &fv) == 1) {
+            if (fv < 0) fv = 0;
+            if (fv > 4) fv = 4;
+            g_fontSizeIdx = fv;
+            g_fontScale = FONT_SCALES[g_fontSizeIdx];
+        } else if (sscanf(line, "bind %d %u", &act, &key) == 2 && act >= 0 && act < ACT_COUNT && key_is_valid_bind((u32)key)) {
+            pending[act] = (u32)key;
+            hasPending[act] = true;
+        }
+    }
+    fclose(f);
+    for (int i = 0; i < ACT_COUNT; i++) {
+        if (hasPending[i]) bind_set_swap(i, pending[i]);
+    }
+}
 
 static void zh_font_init(const char *path) {
     g_zhFont = C2D_FontLoad(path);
@@ -171,29 +281,33 @@ static void zh_font_init(const char *path) {
 
 static void zh_draw(const char *str, float x, float y, float scale, u32 color) {
     if (!g_zhFont || !g_txtDraw || !str || !*str) return;
+    float sc = scale * g_fontScale;
     C2D_Text t;
     C2D_TextFontParse(&t, g_zhFont, g_txtDraw, str);
     C2D_TextOptimize(&t);
-    C2D_DrawText(&t, C2D_WithColor, floorf(x), floorf(y), 0.90f, scale, scale, color);
+    C2D_DrawText(&t, C2D_WithColor, floorf(x), floorf(y), 0.90f, sc, sc, color);
 }
 
 static void zh_draw_centered(const char *str, float cx, float y, float scale, u32 color) {
     if (!g_zhFont || !g_txtDraw || !str || !*str) return;
+    float sc = scale * g_fontScale;
     C2D_Text t;
     C2D_TextFontParse(&t, g_zhFont, g_txtDraw, str);
     C2D_TextOptimize(&t);
     float w = 0, h = 0;
-    C2D_TextGetDimensions(&t, scale, scale, &w, &h);
+    C2D_TextGetDimensions(&t, sc, sc, &w, &h);
     if (w > TOP_W - 20.0f && w > 1.0f) {
-        scale *= (TOP_W - 20.0f) / w;
-        C2D_TextGetDimensions(&t, scale, scale, &w, &h);
+        sc *= (TOP_W - 20.0f) / w;
+        C2D_TextGetDimensions(&t, sc, sc, &w, &h);
     }
-    C2D_DrawText(&t, C2D_WithColor, floorf(cx - w * 0.5f), floorf(y), 0.92f, scale, scale, color);
+    C2D_DrawText(&t, C2D_WithColor, floorf(cx - w * 0.5f), floorf(y), 0.92f, sc, sc, color);
 }
 
 // UTF-8 word/CJK line wrapper using dedicated g_txtMeasure buffer (ZERO overflow!)
 static void zh_draw_wrapped(const char *str, float x, float y, float maxW, float scale, float lineH, u32 color) {
     if (!g_zhFont || !g_txtDraw || !g_txtMeasure || !str || !*str) return;
+    float sc = scale * g_fontScale;
+    float lh = lineH * (g_fontScale > 1.0f ? g_fontScale : 1.0f);
     char line[256];
     int li = 0;
     const char *p = str;
@@ -202,7 +316,7 @@ static void zh_draw_wrapped(const char *str, float x, float y, float maxW, float
         if (*p == '\n') {
             line[li] = 0;
             if (li > 0) zh_draw(line, x, cy, scale, color);
-            li = 0; cy += lineH; p++;
+            li = 0; cy += lh; p++;
             continue;
         }
         int clen = 1;
@@ -211,14 +325,14 @@ static void zh_draw_wrapped(const char *str, float x, float y, float maxW, float
         else if ((c0 & 0xF0) == 0xE0) clen = 3;
         else if ((c0 & 0xF8) == 0xF0) clen = 4;
         if (li + clen >= (int)sizeof(line) - 1) {
-            line[li] = 0; zh_draw(line, x, cy, scale, color); li = 0; cy += lineH;
+            line[li] = 0; zh_draw(line, x, cy, scale, color); li = 0; cy += lh;
         }
         memcpy(line + li, p, clen);
         li += clen; line[li] = 0;
         C2D_TextBufClear(g_txtMeasure);
         C2D_Text t; float w = 0, h = 0;
         C2D_TextFontParse(&t, g_zhFont, g_txtMeasure, line);
-        C2D_TextGetDimensions(&t, scale, scale, &w, &h);
+        C2D_TextGetDimensions(&t, sc, sc, &w, &h);
         if (w > maxW && li > clen) {
             int cut = li - clen;
             if (c0 < 0x80) {
@@ -233,7 +347,7 @@ static void zh_draw_wrapped(const char *str, float x, float y, float maxW, float
             while (rem > 0 && line[cut] == ' ') { cut++; rem--; }
             memmove(line, line + cut, rem);
             li = rem; line[li] = 0;
-            cy += lineH;
+            cy += lh;
         }
         p += clen;
     }
@@ -3870,11 +3984,15 @@ static void player_update_anim(float dt, bool upHeld, bool downHeld) {
     camy += (tcy - camy) * (1.0f - expf(-8.0f * dt));
 }
 
-static void ui_draw_sc(const char *name, float cx, float cy, float sc) {
+static void ui_draw_sc_z(const char *name, float cx, float cy, float sc, float z) {
     int fi = spr_named(&S_UI, name);
     if (fi < 0) return;
     const Frame *f = &S_UI.frames[fi];
-    C2D_DrawImageAt(f->img, floorf(cx + f->ox * sc), floorf(cy + f->oy * sc), 0.7f, NULL, sc, sc);
+    C2D_DrawImageAt(f->img, floorf(cx + f->ox * sc), floorf(cy + f->oy * sc), z, NULL, sc, sc);
+}
+
+static void ui_draw_sc(const char *name, float cx, float cy, float sc) {
+    ui_draw_sc_z(name, cx, cy, sc, 0.7f);
 }
 
 static void hud_silk_draw(const char *name, float cx, float cy, float sc) {
@@ -4188,9 +4306,16 @@ static void draw_top(void) {
             if (cfi >= 0) collect_draw_idx(cfi, px, py, 0.75f + 0.08f * sinf(g_uiClock * 4.0f + i), 0.54f);
             draw_shiny_fx(px, py, i * 0.73f, 0.90f);
         }
-        if (fabsf(P.x - R.pickups[i].x) < 2.6f && fabsf((P.y + 1.0f) - R.pickups[i].y) < 2.8f && !D.open) {
+        if (fabsf(P.x - R.pickups[i].x) < 2.6f && fabsf((P.y + 1.0f) - R.pickups[i].y) < 2.8f && !D.open && !g_pauseOpen) {
+            char berryHint[64];
+            if (isBerry) {
+                const char *ak = key_btn_name(g_binds[ACT_ATTACK]);
+                if (g_lang == LANG_ZH)      snprintf(berryHint, sizeof berryHint, "%s 砍落 / ↑ 拾取苔莓", ak);
+                else if (g_lang == LANG_ES) snprintf(berryHint, sizeof berryHint, "%s/↑ Baya de musgo", ak);
+                else                        snprintf(berryHint, sizeof berryHint, "%s/↑ Mossberry", ak);
+            }
             const char *ph =
-                isBerry ? ((g_lang == LANG_ZH) ? "Y 砍落 / ↑ 拾取苔莓" : (g_lang == LANG_ES ? "Y/↑ Baya de musgo" : "Y/↑ Mossberry"))
+                isBerry ? berryHint
                 : !strcmp(pk, "spool_fragment") ? ((g_lang == LANG_ZH) ? "↑ 拾取线轴碎片" : (g_lang == LANG_ES ? "↑ Fragmento de carrete" : "↑ Spool Fragment"))
                 : !strcmp(pk, "mask_shard")     ? ((g_lang == LANG_ZH) ? "↑ 拾取面具碎片" : (g_lang == LANG_ES ? "↑ Fragmento de máscara" : "↑ Mask Shard"))
                 : !strcmp(pk, "needle_upgrade") ? ((g_lang == LANG_ZH) ? "↑ 强化骨针" : (g_lang == LANG_ES ? "↑ Mejorar aguja" : "↑ Upgrade Needle"))
@@ -4224,13 +4349,27 @@ static void draw_top(void) {
             draw_shiny_fx(mx, my, i * 0.91f, 0.80f);
         }
         if (!m->triggered || m->kind == 3) {
-            if (fabsf(P.x - m->x) < 2.8f && fabsf(P.y - m->y) < 3.0f && !D.open && !g_shopOpen && !g_bellwayOpen) {
-                const char *mh =
-                    (m->kind == 0) ? ((g_lang == LANG_ZH) ? "Y 砍开宝箱" : (g_lang == LANG_ES ? "Y Abrir cofre" : "Y Open Chest"))
-                    : (m->kind == 1) ? ((g_lang == LANG_ZH) ? "Y 扳动拉杆" : (g_lang == LANG_ES ? "Y Palanca" : "Y Pull Lever"))
-                    : (m->kind == 2) ? ((g_lang == LANG_ZH) ? "↑ 投币机 (30念珠)" : (g_lang == LANG_ES ? "↑ Peaje (30)" : "↑ Toll (30)"))
-                    : (m->kind == 3) ? ((g_lang == LANG_ZH) ? "↑ 许愿板" : (g_lang == LANG_ES ? "↑ Tablón" : "↑ Wishboard"))
-                    : ((g_lang == LANG_ZH) ? "Y 解救跳蚤" : (g_lang == LANG_ES ? "Y Rescatar pulga" : "Y Rescue Flea"));
+            if (fabsf(P.x - m->x) < 2.8f && fabsf(P.y - m->y) < 3.0f && !D.open && !g_shopOpen && !g_bellwayOpen && !g_pauseOpen) {
+                const char *ak = key_btn_name(g_binds[ACT_ATTACK]);
+                char mhBuf[64];
+                const char *mh = mhBuf;
+                if (m->kind == 0) {
+                    if (g_lang == LANG_ZH)      snprintf(mhBuf, sizeof mhBuf, "%s 砍开宝箱", ak);
+                    else if (g_lang == LANG_ES) snprintf(mhBuf, sizeof mhBuf, "%s Abrir cofre", ak);
+                    else                        snprintf(mhBuf, sizeof mhBuf, "%s Open Chest", ak);
+                } else if (m->kind == 1) {
+                    if (g_lang == LANG_ZH)      snprintf(mhBuf, sizeof mhBuf, "%s 扳动拉杆", ak);
+                    else if (g_lang == LANG_ES) snprintf(mhBuf, sizeof mhBuf, "%s Palanca", ak);
+                    else                        snprintf(mhBuf, sizeof mhBuf, "%s Pull Lever", ak);
+                } else if (m->kind == 2) {
+                    mh = (g_lang == LANG_ZH) ? "↑ 投币机 (30念珠)" : (g_lang == LANG_ES ? "↑ Peaje (30)" : "↑ Toll (30)");
+                } else if (m->kind == 3) {
+                    mh = (g_lang == LANG_ZH) ? "↑ 许愿板" : (g_lang == LANG_ES ? "↑ Tablón" : "↑ Wishboard");
+                } else {
+                    if (g_lang == LANG_ZH)      snprintf(mhBuf, sizeof mhBuf, "%s 解救跳蚤", ak);
+                    else if (g_lang == LANG_ES) snprintf(mhBuf, sizeof mhBuf, "%s Rescatar pulga", ak);
+                    else                        snprintf(mhBuf, sizeof mhBuf, "%s Rescue Flea", ak);
+                }
                 zh_draw_centered(mh, mx, my - 24.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
             }
         }
@@ -4718,13 +4857,15 @@ static void draw_top(void) {
     }
     // Authentic Silksong Dialogue Box overlay (multi-page <page>/<hpage> in ZH/EN/ES)
     if (D.open && D.cur < D.npages) {
-        C2D_DrawRectSolid(24, TOP_H - 96, 0.85f, TOP_W - 48, 84, C2D_Color32(8, 6, 12, 232));
-        ui_draw_sc("inv_divider", TOP_W / 2.0f, TOP_H - 94, 1.55f);
-        ui_draw_sc("inv_divider", TOP_W / 2.0f, TOP_H - 14, 1.55f);
+        float boxH = 84.0f + (g_fontScale > 1.2f ? 14.0f : (g_fontScale > 1.1f ? 6.0f : 0.0f));
+        float boxTop = TOP_H - 12.0f - boxH;
+        C2D_DrawRectSolid(24, boxTop, 0.85f, TOP_W - 48, boxH, C2D_Color32(8, 6, 12, 232));
+        ui_draw_sc("inv_divider", TOP_W / 2.0f, boxTop + 2.0f, 1.55f);
+        ui_draw_sc("inv_divider", TOP_W / 2.0f, TOP_H - 14.0f, 1.55f);
         const char *spk = D.isHornet[D.cur] ?
             (g_lang == LANG_ZH ? "大黄蜂" : "Hornet") : D.speaker;
-        zh_draw(spk, 38, TOP_H - 90, 0.56f, D.isHornet[D.cur] ? C2D_Color32(245, 165, 165, 255) : C2D_Color32(245, 230, 195, 255));
-        zh_draw_wrapped(D.pages[D.cur], 38, TOP_H - 70, TOP_W - 76, 0.48f, 15.0f, C2D_Color32(245, 245, 248, 255));
+        zh_draw(spk, 38, boxTop + 6.0f, 0.56f, D.isHornet[D.cur] ? C2D_Color32(245, 165, 165, 255) : C2D_Color32(245, 230, 195, 255));
+        zh_draw_wrapped(D.pages[D.cur], 38, boxTop + 26.0f, TOP_W - 76, 0.48f, 15.0f, C2D_Color32(245, 245, 248, 255));
         char pg[48];
         if (g_dlgHasShop) snprintf(pg, sizeof pg, "%d/%d [A]继续 [X]商店", D.cur + 1, D.npages);
         else snprintf(pg, sizeof pg, "%d/%d [A]", D.cur + 1, D.npages);
@@ -4733,16 +4874,18 @@ static void draw_top(void) {
 
     /* Opening diegetic control tutorial in tut_01 (official Prompts/MainMenu strings in ZH/EN/ES)
        Matches real Silksong tut_01: Bind Ready first (built-in Bind with A!), then Move -> Jump -> Attack */
-    if (!strcmp(R.id, "tut_01") && g_wakeT <= 0.0f && g_areaBannerT <= 0.0f && !g_menuOpen && !D.open && g_tutStep < 4) {
+    if (!strcmp(R.id, "tut_01") && g_wakeT <= 0.0f && g_areaBannerT <= 0.0f && !g_menuOpen && !D.open && !g_pauseOpen && g_tutStep < 4) {
         if (g_tutStep == 1 && fabsf(P.x - g_tutStartX) > 2.5f) g_tutStep = 2;
+        char kBuf[16];
         const char *keyTxt = NULL, *actTxt = NULL;
         if (g_tutStep == 0 && P.hp < P.maxHp && P.silk >= PD_INIT_BIND_SILK_COST) {
-            keyTxt = "[A]"; actTxt = ss_tr("Prompts", "PROMPT_BIND");
+            snprintf(kBuf, sizeof kBuf, "[%s]", key_btn_name(g_binds[ACT_BIND]));
+            keyTxt = kBuf; actTxt = ss_tr("Prompts", "PROMPT_BIND");
         } else {
             if (g_tutStep == 0) g_tutStep = 1;
             if (g_tutStep == 1)      { keyTxt = "[← / →]"; actTxt = ss_tr("MainMenu", "BUTTON_MOVE"); }
-            else if (g_tutStep == 2) { keyTxt = "[B]";     actTxt = ss_tr("Prompts",  "PROMPT_JUMP"); }
-            else if (g_tutStep == 3) { keyTxt = "[Y]";     actTxt = ss_tr("Prompts",  "PROMPT_ATTACK"); }
+            else if (g_tutStep == 2) { snprintf(kBuf, sizeof kBuf, "[%s]", key_btn_name(g_binds[ACT_JUMP]));   keyTxt = kBuf; actTxt = ss_tr("Prompts",  "PROMPT_JUMP"); }
+            else if (g_tutStep == 3) { snprintf(kBuf, sizeof kBuf, "[%s]", key_btn_name(g_binds[ACT_ATTACK])); keyTxt = kBuf; actTxt = ss_tr("Prompts",  "PROMPT_ATTACK"); }
         }
         if (keyTxt && actTxt) {
             char tbuf[96];
@@ -4834,6 +4977,93 @@ static void draw_top(void) {
         extra_draw("spool_fleur", TOP_W / 2.0f, 84.0f, 0.85f, 0.94f);
         zh_draw_centered(g_actCardNum, TOP_W / 2.0f, 104.0f, 0.68f, C2D_Color32(255, 244, 220, al));
         zh_draw_centered(g_actCardSub, TOP_W / 2.0f, 132.0f, 0.50f, C2D_Color32(220, 212, 198, al));
+    }
+
+    // Start Pause & Settings Overlay (Language / Font Size / Key Bindings)
+    if (g_pauseOpen) {
+        C2D_DrawRectSolid(0, 0, 0.86f, TOP_W, TOP_H, C2D_Color32(6, 4, 10, 232));
+        ui_draw_sc_z("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.45f, 0.87f);
+        static const char *FS_ZH[5] = { "85% 小", "100% 默认", "115% 中大", "130% 大", "145% 特大" };
+        static const char *FS_EN[5] = { "85% Small", "100% Normal", "115% Med-Large", "130% Large", "145% X-Large" };
+        static const char *FS_ES[5] = { "85% Pequeño", "100% Normal", "115% Mediano", "130% Grande", "145% Muy grande" };
+        const char *fsLabel = (g_lang == LANG_ZH) ? FS_ZH[g_fontSizeIdx] : (g_lang == LANG_ES ? FS_ES[g_fontSizeIdx] : FS_EN[g_fontSizeIdx]);
+
+        if (g_pausePage == 0) {
+            const char *title = (g_lang == LANG_ZH) ? "暂停 · 设置" : (g_lang == LANG_ES ? "Pausa · Ajustes" : "Paused · Settings");
+            zh_draw_centered(title, TOP_W / 2.0f, 14.0f, 0.62f, C2D_Color32(255, 246, 232, 255));
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 38.0f, 1.65f, 0.88f);
+
+            char langRow[80], fontRow[80];
+            if (g_lang == LANG_ZH) {
+                snprintf(langRow, sizeof langRow, "语言：◀ %s ▶", ss_lang_name(g_lang));
+                snprintf(fontRow, sizeof fontRow, "字号：◀ %s ▶", fsLabel);
+            } else if (g_lang == LANG_ES) {
+                snprintf(langRow, sizeof langRow, "Idioma: ◀ %s ▶", ss_lang_name(g_lang));
+                snprintf(fontRow, sizeof fontRow, "Fuente: ◀ %s ▶", fsLabel);
+            } else {
+                snprintf(langRow, sizeof langRow, "Language: ◀ %s ▶", ss_lang_name(g_lang));
+                snprintf(fontRow, sizeof fontRow, "Font Size: ◀ %s ▶", fsLabel);
+            }
+            const char *rows[6];
+            rows[0] = (g_lang == LANG_ZH) ? "继续游戏" : (g_lang == LANG_ES ? "Continuar" : "Resume");
+            rows[1] = langRow;
+            rows[2] = fontRow;
+            rows[3] = (g_lang == LANG_ZH) ? "键位设置" : (g_lang == LANG_ES ? "Controles" : "Key Bindings");
+            rows[4] = (g_lang == LANG_ZH) ? "章节选择" : (g_lang == LANG_ES ? "Capítulos" : "Chapters");
+            rows[5] = (g_lang == LANG_ZH) ? "返回标题" : (g_lang == LANG_ES ? "Volver al título" : "Return to Title");
+
+            for (int i = 0; i < 6; i++) {
+                float y = 48.0f + i * 25.0f;
+                bool sel = (i == g_pauseSel);
+                if (sel) {
+                    C2D_DrawRectSolid(58.0f, y - 2.0f, 0.875f, TOP_W - 116.0f, 21.0f, C2D_Color32(95, 24, 34, 145));
+                    float p = 0.60f + 0.06f * sinf(g_uiClock * 7.0f);
+                    ui_draw_sc_z("inv_cursor", 70.0f, y + 8.0f, p, 0.89f);
+                }
+                zh_draw_centered(rows[i], TOP_W / 2.0f, y, 0.48f,
+                                 sel ? C2D_Color32(255, 250, 240, 255) : C2D_Color32(195, 188, 198, 225));
+            }
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 30.0f, 1.65f, 0.88f);
+            const char *ft = (g_lang == LANG_ZH) ? "↑/↓ 选择 · ◀/▶ 调整 · A 确认 · B/START 继续"
+                           : (g_lang == LANG_ES ? "↑/↓ Elegir · ◀/▶ Ajustar · A OK · B/START Volver" : "↑/↓ Select · ◀/▶ Adjust · A OK · B/START Resume");
+            zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 24.0f, 0.36f, C2D_Color32(205, 196, 200, 210));
+        } else {
+            const char *title = (g_lang == LANG_ZH) ? "键位设置" : (g_lang == LANG_ES ? "Controles" : "Key Bindings");
+            zh_draw_centered(title, TOP_W / 2.0f, 10.0f, 0.58f, C2D_Color32(255, 246, 232, 255));
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 34.0f, 1.65f, 0.88f);
+
+            static const char *ACT_ZH[ACT_COUNT] = { "跳跃", "攻击 / 蓄力", "缚丝回血", "冲刺 / 疾跑", "灵丝技", "特殊能力", "红工具" };
+            static const char *ACT_EN[ACT_COUNT] = { "Jump", "Attack / Charge", "Bind (Heal)", "Dash / Sprint", "Silk Skill", "Ability", "Red Tool" };
+            static const char *ACT_ES[ACT_COUNT] = { "Saltar", "Atacar / Cargar", "Atar (Curar)", "Impulso", "Habilidad", "Especial", "Herramienta" };
+
+            for (int i = 0; i < ACT_COUNT + 1; i++) {
+                float y = 42.0f + i * 21.0f;
+                bool sel = (i == g_bindSel);
+                if (sel) {
+                    C2D_DrawRectSolid(42.0f, y - 1.0f, 0.875f, TOP_W - 84.0f, 18.0f,
+                                      (g_rebindWait && i < ACT_COUNT) ? C2D_Color32(145, 72, 24, 185) : C2D_Color32(95, 24, 34, 145));
+                    float p = 0.52f + 0.05f * sinf(g_uiClock * 7.0f);
+                    ui_draw_sc_z("inv_cursor", 54.0f, y + 8.0f, p, 0.89f);
+                }
+                if (i < ACT_COUNT) {
+                    const char *an = (g_lang == LANG_ZH) ? ACT_ZH[i] : (g_lang == LANG_ES ? ACT_ES[i] : ACT_EN[i]);
+                    zh_draw(an, 72.0f, y + 1.0f, 0.42f, sel ? C2D_Color32(255, 250, 240, 255) : C2D_Color32(200, 194, 205, 225));
+                    char kb[32];
+                    if (g_rebindWait && sel) snprintf(kb, sizeof kb, "[ ... ]");
+                    else snprintf(kb, sizeof kb, "◀  [%s]  ▶", key_btn_name(g_binds[i]));
+                    zh_draw(kb, TOP_W - 142.0f, y + 1.0f, 0.42f,
+                            (g_rebindWait && sel) ? C2D_Color32(255, 220, 120, 255) : (sel ? C2D_Color32(255, 244, 205, 255) : C2D_Color32(220, 212, 196, 225)));
+                } else {
+                    const char *rst = (g_lang == LANG_ZH) ? "恢复默认键位" : (g_lang == LANG_ES ? "Restablecer controles" : "Reset to Defaults");
+                    zh_draw_centered(rst, TOP_W / 2.0f, y + 1.0f, 0.42f, sel ? C2D_Color32(255, 232, 190, 255) : C2D_Color32(195, 185, 185, 220));
+                }
+            }
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 28.0f, 1.65f, 0.88f);
+            const char *ft = g_rebindWait
+                ? ((g_lang == LANG_ZH) ? "请按下新按键 (START 取消 · 冲突自动互换)" : (g_lang == LANG_ES ? "Pulsa tecla nueva (START cancelar)" : "Press new button (START cancel · auto-swap)"))
+                : ((g_lang == LANG_ZH) ? "A 录入 · ◀/▶ 切换 · B 返回 (自动互换冲突键)" : (g_lang == LANG_ES ? "A Asignar · ◀/▶ Cambiar · B Volver" : "A Rebind · ◀/▶ Cycle · B Back (auto-swap)"));
+            zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 22.0f, 0.34f, C2D_Color32(205, 196, 200, 210));
+        }
     }
 
     if (g_fadeT > 0) {
@@ -5221,6 +5451,7 @@ int main(void) {
     }
 
     ss_lang_init();
+    settings_load();
     ss_audio_init();
 
     bool is3D = osGet3DSliderState() > 0.01f;
@@ -5398,6 +5629,7 @@ int main(void) {
             if ((down & (KEY_L | KEY_R)) || (g_titleSel == 2 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A)))) {
                 int step = (down & (KEY_DLEFT | KEY_L)) ? (LANG_COUNT - 1) : 1;
                 ss_lang_set((SsLang)((g_lang + step) % LANG_COUNT));
+                settings_save();
                 ss_audio_sfx("hit");
             } else if (down & KEY_A) {
                 if (g_titleSel == 0) {
@@ -5483,9 +5715,154 @@ int main(void) {
             }
         } else {
             // GM_PLAY
-            if (down & KEY_START) { g_mode = GM_TITLE; g_menuOpen = false; g_shopOpen = false; D.open = false; }
-            if (down & KEY_ZL) { g_mode = GM_CHAPTERS; g_menuOpen = false; g_shopOpen = false; D.open = false; }
-            if (g_fadeT > 0) { g_fadeT -= dt; if (g_fadeT < 0) g_fadeT = 0; }
+            if (g_pauseOpen) {
+                if (g_pausePage == 1 && g_rebindWait) {
+                    if (down & (KEY_START | KEY_SELECT)) {
+                        g_rebindWait = false;
+                    } else {
+                        for (int k = 0; k < 8; k++) {
+                            if (down & REMAPPABLE_KEYS[k]) {
+                                bind_set_swap(g_bindSel, REMAPPABLE_KEYS[k]);
+                                settings_save();
+                                g_rebindWait = false;
+                                ss_audio_sfx("hit");
+                                break;
+                            }
+                        }
+                    }
+                } else if (down & KEY_START) {
+                    g_pauseOpen = false; g_pausePage = 0; g_rebindWait = false;
+                } else if (g_pausePage == 0) {
+                    if (down & KEY_DUP)   g_pauseSel = (g_pauseSel + 5) % 6;
+                    if (down & KEY_DDOWN) g_pauseSel = (g_pauseSel + 1) % 6;
+                    if (down & KEY_B)     g_pauseOpen = false;
+                    if (g_pauseSel == 1 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A))) {
+                        int step = (down & KEY_DLEFT) ? (LANG_COUNT - 1) : 1;
+                        ss_lang_set((SsLang)((g_lang + step) % LANG_COUNT));
+                        settings_save();
+                        ss_audio_sfx("hit");
+                    } else if (g_pauseSel == 2 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A))) {
+                        int step = (down & KEY_DLEFT) ? 4 : 1;
+                        g_fontSizeIdx = (g_fontSizeIdx + step) % 5;
+                        g_fontScale = FONT_SCALES[g_fontSizeIdx];
+                        settings_save();
+                        ss_audio_sfx("hit");
+                    } else if (down & KEY_A) {
+                        if (g_pauseSel == 0) g_pauseOpen = false;
+                        else if (g_pauseSel == 3) { g_pausePage = 1; g_bindSel = 0; g_rebindWait = false; ss_audio_sfx("hit"); }
+                        else if (g_pauseSel == 4) { g_pauseOpen = false; g_mode = GM_CHAPTERS; }
+                        else if (g_pauseSel == 5) { g_pauseOpen = false; g_mode = GM_TITLE; }
+                    }
+                } else {
+                    if (down & KEY_DUP)   g_bindSel = (g_bindSel + ACT_COUNT) % (ACT_COUNT + 1);
+                    if (down & KEY_DDOWN) g_bindSel = (g_bindSel + 1) % (ACT_COUNT + 1);
+                    if (down & KEY_B)     g_pausePage = 0;
+                    if (g_bindSel < ACT_COUNT && (down & (KEY_DLEFT | KEY_DRIGHT))) {
+                        int cur = 0;
+                        for (int k = 0; k < 8; k++) if (REMAPPABLE_KEYS[k] == g_binds[g_bindSel]) { cur = k; break; }
+                        int next = (cur + ((down & KEY_DLEFT) ? 7 : 1)) % 8;
+                        bind_set_swap(g_bindSel, REMAPPABLE_KEYS[next]);
+                        settings_save();
+                        ss_audio_sfx("hit");
+                    } else if (down & KEY_A) {
+                        if (g_bindSel < ACT_COUNT) g_rebindWait = true;
+                        else { binds_reset_defaults(); settings_save(); ss_audio_sfx("hit"); }
+                    }
+                }
+            } else {
+            if (down & KEY_START) {
+                g_pauseOpen = true; g_pausePage = 0; g_pauseSel = 0; g_rebindWait = false;
+                g_menuOpen = false; g_shopOpen = false; g_bellwayOpen = false; D.open = false;
+            }
+            if ((down & KEY_ZL) && !key_is_bound(KEY_ZL) && !g_pauseOpen) { g_mode = GM_CHAPTERS; g_menuOpen = false; g_shopOpen = false; D.open = false; }
+            // Start Pause & Settings Overlay (Language / Font Size / Key Bindings)
+    if (g_pauseOpen) {
+        C2D_DrawRectSolid(0, 0, 0.86f, TOP_W, TOP_H, C2D_Color32(6, 4, 10, 232));
+        ui_draw_sc_z("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.45f, 0.87f);
+        static const char *FS_ZH[5] = { "85% 小", "100% 默认", "115% 中大", "130% 大", "145% 特大" };
+        static const char *FS_EN[5] = { "85% Small", "100% Normal", "115% Med-Large", "130% Large", "145% X-Large" };
+        static const char *FS_ES[5] = { "85% Pequeño", "100% Normal", "115% Mediano", "130% Grande", "145% Muy grande" };
+        const char *fsLabel = (g_lang == LANG_ZH) ? FS_ZH[g_fontSizeIdx] : (g_lang == LANG_ES ? FS_ES[g_fontSizeIdx] : FS_EN[g_fontSizeIdx]);
+
+        if (g_pausePage == 0) {
+            const char *title = (g_lang == LANG_ZH) ? "暂停 · 设置" : (g_lang == LANG_ES ? "Pausa · Ajustes" : "Paused · Settings");
+            zh_draw_centered(title, TOP_W / 2.0f, 14.0f, 0.62f, C2D_Color32(255, 246, 232, 255));
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 38.0f, 1.65f, 0.88f);
+
+            char langRow[80], fontRow[80];
+            if (g_lang == LANG_ZH) {
+                snprintf(langRow, sizeof langRow, "语言：◀ %s ▶", ss_lang_name(g_lang));
+                snprintf(fontRow, sizeof fontRow, "字号：◀ %s ▶", fsLabel);
+            } else if (g_lang == LANG_ES) {
+                snprintf(langRow, sizeof langRow, "Idioma: ◀ %s ▶", ss_lang_name(g_lang));
+                snprintf(fontRow, sizeof fontRow, "Fuente: ◀ %s ▶", fsLabel);
+            } else {
+                snprintf(langRow, sizeof langRow, "Language: ◀ %s ▶", ss_lang_name(g_lang));
+                snprintf(fontRow, sizeof fontRow, "Font Size: ◀ %s ▶", fsLabel);
+            }
+            const char *rows[6];
+            rows[0] = (g_lang == LANG_ZH) ? "继续游戏" : (g_lang == LANG_ES ? "Continuar" : "Resume");
+            rows[1] = langRow;
+            rows[2] = fontRow;
+            rows[3] = (g_lang == LANG_ZH) ? "键位设置" : (g_lang == LANG_ES ? "Controles" : "Key Bindings");
+            rows[4] = (g_lang == LANG_ZH) ? "章节选择" : (g_lang == LANG_ES ? "Capítulos" : "Chapters");
+            rows[5] = (g_lang == LANG_ZH) ? "返回标题" : (g_lang == LANG_ES ? "Volver al título" : "Return to Title");
+
+            for (int i = 0; i < 6; i++) {
+                float y = 48.0f + i * 25.0f;
+                bool sel = (i == g_pauseSel);
+                if (sel) {
+                    C2D_DrawRectSolid(58.0f, y - 2.0f, 0.875f, TOP_W - 116.0f, 21.0f, C2D_Color32(95, 24, 34, 145));
+                    float p = 0.60f + 0.06f * sinf(g_uiClock * 7.0f);
+                    ui_draw_sc_z("inv_cursor", 70.0f, y + 8.0f, p, 0.89f);
+                }
+                zh_draw_centered(rows[i], TOP_W / 2.0f, y, 0.48f,
+                                 sel ? C2D_Color32(255, 250, 240, 255) : C2D_Color32(195, 188, 198, 225));
+            }
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 30.0f, 1.65f, 0.88f);
+            const char *ft = (g_lang == LANG_ZH) ? "↑/↓ 选择 · ◀/▶ 调整 · A 确认 · B/START 继续"
+                           : (g_lang == LANG_ES ? "↑/↓ Elegir · ◀/▶ Ajustar · A OK · B/START Volver" : "↑/↓ Select · ◀/▶ Adjust · A OK · B/START Resume");
+            zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 24.0f, 0.36f, C2D_Color32(205, 196, 200, 210));
+        } else {
+            const char *title = (g_lang == LANG_ZH) ? "键位设置" : (g_lang == LANG_ES ? "Controles" : "Key Bindings");
+            zh_draw_centered(title, TOP_W / 2.0f, 10.0f, 0.58f, C2D_Color32(255, 246, 232, 255));
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 34.0f, 1.65f, 0.88f);
+
+            static const char *ACT_ZH[ACT_COUNT] = { "跳跃", "攻击 / 蓄力", "缚丝回血", "冲刺 / 疾跑", "灵丝技", "特殊能力", "红工具" };
+            static const char *ACT_EN[ACT_COUNT] = { "Jump", "Attack / Charge", "Bind (Heal)", "Dash / Sprint", "Silk Skill", "Ability", "Red Tool" };
+            static const char *ACT_ES[ACT_COUNT] = { "Saltar", "Atacar / Cargar", "Atar (Curar)", "Impulso", "Habilidad", "Especial", "Herramienta" };
+
+            for (int i = 0; i < ACT_COUNT + 1; i++) {
+                float y = 42.0f + i * 21.0f;
+                bool sel = (i == g_bindSel);
+                if (sel) {
+                    C2D_DrawRectSolid(42.0f, y - 1.0f, 0.875f, TOP_W - 84.0f, 18.0f,
+                                      (g_rebindWait && i < ACT_COUNT) ? C2D_Color32(145, 72, 24, 185) : C2D_Color32(95, 24, 34, 145));
+                    float p = 0.52f + 0.05f * sinf(g_uiClock * 7.0f);
+                    ui_draw_sc_z("inv_cursor", 54.0f, y + 8.0f, p, 0.89f);
+                }
+                if (i < ACT_COUNT) {
+                    const char *an = (g_lang == LANG_ZH) ? ACT_ZH[i] : (g_lang == LANG_ES ? ACT_ES[i] : ACT_EN[i]);
+                    zh_draw(an, 72.0f, y + 1.0f, 0.42f, sel ? C2D_Color32(255, 250, 240, 255) : C2D_Color32(200, 194, 205, 225));
+                    char kb[32];
+                    if (g_rebindWait && sel) snprintf(kb, sizeof kb, "[ ... ]");
+                    else snprintf(kb, sizeof kb, "◀  [%s]  ▶", key_btn_name(g_binds[i]));
+                    zh_draw(kb, TOP_W - 142.0f, y + 1.0f, 0.42f,
+                            (g_rebindWait && sel) ? C2D_Color32(255, 220, 120, 255) : (sel ? C2D_Color32(255, 244, 205, 255) : C2D_Color32(220, 212, 196, 225)));
+                } else {
+                    const char *rst = (g_lang == LANG_ZH) ? "恢复默认键位" : (g_lang == LANG_ES ? "Restablecer controles" : "Reset to Defaults");
+                    zh_draw_centered(rst, TOP_W / 2.0f, y + 1.0f, 0.42f, sel ? C2D_Color32(255, 232, 190, 255) : C2D_Color32(195, 185, 185, 220));
+                }
+            }
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 28.0f, 1.65f, 0.88f);
+            const char *ft = g_rebindWait
+                ? ((g_lang == LANG_ZH) ? "请按下新按键 (START 取消 · 冲突自动互换)" : (g_lang == LANG_ES ? "Pulsa tecla nueva (START cancelar)" : "Press new button (START cancel · auto-swap)"))
+                : ((g_lang == LANG_ZH) ? "A 录入 · ◀/▶ 切换 · B 返回 (自动互换冲突键)" : (g_lang == LANG_ES ? "A Asignar · ◀/▶ Cambiar · B Volver" : "A Rebind · ◀/▶ Cycle · B Back (auto-swap)"));
+            zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 22.0f, 0.34f, C2D_Color32(205, 196, 200, 210));
+        }
+    }
+
+    if (g_fadeT > 0) { g_fadeT -= dt; if (g_fadeT < 0) g_fadeT = 0; }
             if (g_shakeT > 0) { g_shakeT -= dt; if (g_shakeT < 0) g_shakeT = 0; }
             if (g_currencyT > 0) { g_currencyT -= dt; if (g_currencyT < 0) g_currencyT = 0; }
             if (g_gateCd > 0) { g_gateCd -= dt; if (g_gateCd < 0) g_gateCd = 0; }
@@ -5734,7 +6111,14 @@ int main(void) {
                         }
                     }
                     if (!D.open && !g_shopOpen) {
-                        if ((down & KEY_A) && P.hasBind && !P.dying && P.bindT <= 0 && P.bindCd <= 0 && P.silk >= PD_INIT_BIND_SILK_COST && P.hp < P.maxHp) {
+                        u32 kJump  = g_binds[ACT_JUMP];
+                        u32 kAtk   = g_binds[ACT_ATTACK];
+                        u32 kBind  = g_binds[ACT_BIND];
+                        u32 kDash  = g_binds[ACT_DASH];
+                        u32 kSkill = g_binds[ACT_SKILL];
+                        u32 kAbil  = g_binds[ACT_ABILITY];
+                        u32 kTool  = g_binds[ACT_TOOL];
+                        if ((down & kBind) && P.hasBind && !P.dying && P.bindT <= 0 && P.bindCd <= 0 && P.silk >= PD_INIT_BIND_SILK_COST && P.hp < P.maxHp) {
                             P.bindT = 0.95f; P.vx = 0; P.vy = 0;
                             play_anim("BindCharge Ground", true);
                             ss_audio_sfx("bind");
@@ -5742,19 +6126,19 @@ int main(void) {
                         float move = 0;
                         if ((held & KEY_DLEFT) || cp.dx < -30) move = -1;
                         else if ((held & KEY_DRIGHT) || cp.dx > 30) move = 1;
-                        bool jumpHeld = (held & KEY_B) != 0;
+                        bool jumpHeld = (held & kJump) != 0;
                         bool upHeldNow = (held & KEY_DUP) != 0;
                         bool downHeldNow = (held & KEY_DDOWN) != 0;
-                        if (down & KEY_B) { g_bufJump = true; if (g_tutStep == 2) g_tutStep = 3; }
-                        if (down & KEY_R) g_bufDash = true;
-                        if (down & KEY_Y) { g_bufSlash = true; if (g_tutStep == 3) g_tutStep = 4; }
-                        if (down & KEY_A) { if (g_tutStep == 0 && P.silk >= PD_INIT_BIND_SILK_COST && P.hp < P.maxHp) g_tutStep = 1; }
-                        if (down & KEY_ZR) use_active_red_tool();
-                        if (down & KEY_X) {
+                        if (down & kJump) { g_bufJump = true; if (g_tutStep == 2) g_tutStep = 3; }
+                        if (down & kDash) g_bufDash = true;
+                        if (down & kAtk) { g_bufSlash = true; if (g_tutStep == 3) g_tutStep = 4; }
+                        if (down & kBind) { if (g_tutStep == 0 && P.silk >= PD_INIT_BIND_SILK_COST && P.hp < P.maxHp) g_tutStep = 1; }
+                        if (down & kTool) use_active_red_tool();
+                        if (down & kSkill) {
                             if (upHeldNow) use_active_red_tool();
                             else g_bufSkill = true;
                         }
-                        if (down & KEY_L) g_bufAbility = true;
+                        if (down & kAbil) g_bufAbility = true;
 #ifdef __HOST__
                         if (g_hostAutoChase) {
                             /* Virtual player controller for host combat regression: chases nearest alive enemy/boss */
@@ -5786,7 +6170,7 @@ int main(void) {
 #endif
                         g_physAcc += dt;
                         while (g_physAcc >= FIXED_DT) {
-                            player_step_50hz(move, jumpHeld, g_bufJump, g_bufDash, g_bufSlash, (held & KEY_Y) != 0,
+                            player_step_50hz(move, jumpHeld, g_bufJump, g_bufDash, g_bufSlash, (held & kAtk) != 0,
                                              g_bufSkill, g_bufAbility, upHeldNow, downHeldNow);
                             g_bufJump = g_bufDash = g_bufSlash = g_bufSkill = g_bufAbility = false;
                             g_physAcc -= FIXED_DT;
@@ -5799,6 +6183,7 @@ int main(void) {
                     }
                 }
             }
+            } /* end !g_pauseOpen */
         }
 
         g_slider = osGet3DSliderState();

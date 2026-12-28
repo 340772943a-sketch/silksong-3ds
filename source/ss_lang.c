@@ -122,10 +122,6 @@ void ss_lang_init(void) {
 void ss_lang_set(SsLang l) {
     if (l < 0 || l >= LANG_COUNT) return;
     g_lang = l;
-    mkdir("sdmc:/3ds", 0777);
-    mkdir("sdmc:/3ds/ss3ds", 0777);
-    FILE *f = fopen("sdmc:/3ds/ss3ds/settings.txt", "wb");
-    if (f) { fprintf(f, "lang %d\n", (int)g_lang); fclose(f); }
 }
 
 const char *ss_lang_name(SsLang l) {
