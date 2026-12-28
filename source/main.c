@@ -3554,9 +3554,10 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             snprintf(g_shopMsg, sizeof g_shopMsg, "取回灵丝茧！恢复全部念珠与灵丝");
             g_shopMsgT = 2.6f;
         }
-        float sx0 = P.x + (P.facing > 0 ? -0.4f : -3.4f);
-        float sx1 = P.x + (P.facing > 0 ?  3.4f :  0.4f);
-        float sy0 = P.y - 0.3f, sy1 = P.y + 2.5f;
+        float sx0 = upHeld || (downHeld && !P.onGround) ? (P.x - 1.8f) : (P.x + (P.facing > 0 ? -0.4f : -3.4f));
+        float sx1 = upHeld || (downHeld && !P.onGround) ? (P.x + 1.8f) : (P.x + (P.facing > 0 ?  3.4f :  0.4f));
+        float sy0 = upHeld ? (P.y + 0.4f) : ((downHeld && !P.onGround) ? (P.y - 2.6f) : (P.y - 0.3f));
+        float sy1 = upHeld ? (P.y + 3.8f) : ((downHeld && !P.onGround) ? (P.y + 0.8f) : (P.y + 2.5f));
         for (int i = 0; i < R.nbarriers; i++) {
             Barrier *b = &R.barriers[i];
             if (b->broken || b->lastSwing == P.swingId) continue;
@@ -4248,12 +4249,17 @@ static void draw_top(void) {
         float sx = (pr->x - cx) * PPU + TOP_W / 2.0f;
         float sy = (cy - pr->y) * PPU + TOP_H / 2.0f;
         if (sx < -32 || sx > TOP_W + 32 || sy < -32 || sy > TOP_H + 32) continue;
+        C2D_ImageTint ptint;
+        const C2D_ImageTint *usePt = NULL;
+        if (pr->flashT > 0.0f) { C2D_PlainImageTint(&ptint, C2D_Color32(255, 255, 255, 255), 0.85f); usePt = &ptint; }
         if (pr->kind == 0) {
             int rf = spr_named(&S_COLLECT, "world_rosary");
             if (rf >= 0) {
-                collect_draw_idx(rf, sx, sy - 6.0f, 0.85f, 0.51f);
-                collect_draw_idx(rf, sx, sy,        0.92f, 0.51f);
-                collect_draw_idx(rf, sx, sy + 6.0f, 0.80f, 0.51f);
+                const Frame *f0 = &S_COLLECT.frames[rf];
+                float rsc = 0.85f;
+                C2D_DrawImageAt(f0->img, floorf(sx + f0->ox * rsc), floorf(sy - 6.0f + f0->oy * rsc), 0.51f, usePt, rsc, rsc);
+                C2D_DrawImageAt(f0->img, floorf(sx + f0->ox * 0.92f), floorf(sy + f0->oy * 0.92f), 0.51f, usePt, 0.92f, 0.92f);
+                C2D_DrawImageAt(f0->img, floorf(sx + f0->ox * 0.80f), floorf(sy + 6.0f + f0->oy * 0.80f), 0.51f, usePt, 0.80f, 0.80f);
             } else {
                 ui_draw_sc("inv_rosary", sx, sy - 6.0f, 0.58f);
                 ui_draw_sc("inv_rosary", sx, sy,        0.64f);
@@ -4261,8 +4267,10 @@ static void draw_top(void) {
             }
         } else if (pr->kind == 1) {
             int ff = spr_named(&S_COLLECT, pr->broken ? "fossil_broken" : "fossil_intact");
-            if (ff >= 0) collect_draw_idx(ff, sx, sy, 0.80f, 0.51f);
-            else if (!pr->broken) {
+            if (ff >= 0) {
+                const Frame *f1 = &S_COLLECT.frames[ff];
+                C2D_DrawImageAt(f1->img, floorf(sx + f1->ox * 0.80f), floorf(sy + f1->oy * 0.80f), 0.51f, usePt, 0.80f, 0.80f);
+            } else if (!pr->broken) {
                 ui_draw_sc("inv_shard", sx - 3.0f, sy,        0.72f);
                 ui_draw_sc("inv_shard", sx + 4.0f, sy - 3.0f, 0.60f);
             }
@@ -4449,9 +4457,11 @@ static void draw_top(void) {
             if (b->flashT > 0) { C2D_PlainImageTint(&bt, C2D_Color32(255, 255, 255, 255), 0.85f); useBt = &bt; }
             else if (b->kind == 1) { C2D_PlainImageTint(&bt, C2D_Color32(180, 175, 190, 255), 0.65f); useBt = &bt; }
             const Frame *vf = &S_BARRIER.frames[fi];
+            float spanW = b->x1 - b->x0 + 1.2f;
             float spanH = (openHi > openLo) ? (openHi - openLo + 1.4f) : (b->y1 - b->y0);
-            float sc = fmaxf(0.55f, (spanH * PPU) / (float)vf->h);
-            C2D_DrawImageAt(vf->img, floorf(sx - vf->w * sc * 0.5f), floorf(sy - vf->h * sc * 0.5f), 0.62f, useBt, sc, sc);
+            float scX = fmaxf(0.60f, (spanW * PPU) / (float)vf->w);
+            float scY = fmaxf(0.55f, (spanH * PPU) / (float)vf->h);
+            C2D_DrawImageAt(vf->img, floorf(sx - vf->w * scX * 0.5f), floorf(sy - vf->h * scY * 0.5f), 0.62f, useBt, scX, scY);
         }
     }
     draw_parts(cx, cy);

@@ -136,6 +136,103 @@ def crop_tk2d_from_bundle(rel_path: str, target_names: dict) -> dict:
     return out
 
 
+def crop_tk2d_by_ids(rel_path: str, col_name: str, ids: list) -> dict:
+    """Extract tk2dSpriteCollection frames by integer spriteId with exact 8-dihedral orientation."""
+    p = os.path.join(AA_DIR, rel_path)
+    out = {}
+    if not os.path.isfile(p):
+        print(f"  WARN missing bundle: {rel_path}")
+        return out
+    env = UnityPy.load(p)
+    tex_by_pid, mat_to_tex, target_col = {}, {}, None
+    for o in env.objects:
+        if o.type.name == "Texture2D":
+            tex_by_pid[o.path_id] = o
+        elif o.type.name == "Material":
+            try:
+                d = o.read_typetree()
+                for k, v in d.get("m_SavedProperties", {}).get("m_TexEnvs", []):
+                    if k == "_MainTex":
+                        mat_to_tex[o.path_id] = v["m_Texture"]["m_PathID"]
+            except Exception:
+                pass
+        elif o.type.name == "MonoBehaviour":
+            try:
+                d = o.read_typetree()
+                if "spriteDefinitions" in d and d.get("spriteCollectionName") == col_name:
+                    target_col = d
+            except Exception:
+                pass
+    if target_col is None:
+        print(f"  WARN missing tk2d collection '{col_name}' in {rel_path}")
+        return out
+    mats = target_col.get("materials", [])
+    sdefs = target_col["spriteDefinitions"]
+    atlas_cache = {}
+    for sid in ids:
+        if sid < 0 or sid >= len(sdefs):
+            continue
+        sdef = sdefs[sid]
+        mid = sdef.get("materialId", 0)
+        if mid >= len(mats):
+            continue
+        tpid = mat_to_tex.get(mats[mid].get("m_PathID", 0), 0)
+        if tpid not in tex_by_pid:
+            continue
+        if tpid not in atlas_cache:
+            atlas_cache[tpid] = tex_by_pid[tpid].read().image.convert("RGBA")
+        atl = atlas_cache[tpid]
+        uvs = sdef.get("uvs", [])
+        pos = sdef.get("positions", [])
+        if len(uvs) < 4 or len(pos) < 4:
+            continue
+        aw, ah = atl.size
+        us = [u["x"] for u in uvs]
+        vs = [u["y"] for u in uvs]
+        x0 = max(0, int(round(min(us) * aw)))
+        x1 = min(aw, int(round(max(us) * aw)))
+        y0 = max(0, int(round((1.0 - max(vs)) * ah)))
+        y1 = min(ah, int(round((1.0 - min(vs)) * ah)))
+        if x1 <= x0 or y1 <= y0:
+            continue
+        crop = atl.crop((x0, y0, x1, y1))
+        pxs = [pt["x"] for pt in pos]
+        pys = [pt["y"] for pt in pos]
+        wx0, wx1, wy0, wy1 = min(pxs), max(pxs), min(pys), max(pys)
+
+        def corner_uv(tx, ty):
+            bi = min(range(4), key=lambda i: abs(pos[i]["x"] - tx) + abs(pos[i]["y"] - ty))
+            return uvs[bi]["x"], uvs[bi]["y"]
+
+        u_tl, v_tl = corner_uv(wx0, wy1)
+        u_tr, v_tr = corner_uv(wx1, wy1)
+        u_bl, v_bl = corner_uv(wx0, wy0)
+
+        def to_dir(du, dv):
+            if abs(du) >= abs(dv):
+                return (1 if du > 0 else -1, 0)
+            return (0, -1 if dv > 0 else 1)
+
+        DIH = {
+            ((1, 0), (0, 1)): None,
+            ((-1, 0), (0, 1)): Image.FLIP_LEFT_RIGHT,
+            ((1, 0), (0, -1)): Image.FLIP_TOP_BOTTOM,
+            ((-1, 0), (0, -1)): Image.ROTATE_180,
+            ((0, -1), (1, 0)): Image.ROTATE_90,
+            ((0, 1), (-1, 0)): Image.ROTATE_270,
+            ((0, 1), (1, 0)): Image.TRANSPOSE,
+            ((0, -1), (-1, 0)): Image.TRANSVERSE,
+        }
+        op = DIH.get((to_dir(u_tr - u_tl, v_tr - v_tl), to_dir(u_bl - u_tl, v_bl - v_tl)))
+        if op is not None:
+            crop = crop.transpose(op)
+        # Scale to exact 24 PPU world-unit size for crisp compositing
+        dw = max(2, int(round((wx1 - wx0) * 24.0)))
+        dh = max(2, int(round((wy1 - wy0) * 24.0)))
+        out[sid] = crop.resize((dw, dh), Image.LANCZOS)
+    return out
+
+
 def write_hksp(out_path: str, items: list, maxsize: int = 512) -> None:
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     frames = []
@@ -400,20 +497,66 @@ def main():
             fpx[xx, yy] = (255, 255, 255, a)
     write_both("ss_fx.spr", [("glow", fx_im)], maxsize=128)
 
-    # 7. ss_barrier.spr (vine_wall, vine_damaged) — real Moss Grotto vines from aspid.spriteatlas!
+    # 7. ss_barrier.spr — EXACT 15-strand Unity Moss Vine Cluster composite from tk2dcollections_assets_areatutorial.bundle!
+    mv_frames = crop_tk2d_by_ids(
+        "tk2dcollections_assets_areatutorial.bundle", "Moss Vine Cln", [2, 3, 6, 10, 11, 14]
+    )
+    # (name, spriteId, lp.x, lp.y, lp.z, ls.x, ls.y, lrz_quat) from tut_01 'Moss Vine Cluster'
+    MV_STRANDS = [
+        ("FG2 (1)",    3,  1.00,  0.13,  5.44,  0.20, 0.25,  0.17),
+        ("Extra (3)",  6,  1.02, -0.61,  0.50,  1.00, 1.00,  0.99),
+        ("Standard",   3,  0.02,  1.41,  0.01,  1.00, 1.00, -0.09),
+        ("Standard 2", 3,  0.03,  1.26,  0.01, -1.00, 1.00,  0.06),
+        ("Extra A",    3, -0.98, -0.93,  0.01,  1.00, 1.00, -0.15),
+        ("Extra B",    6, -0.98, -0.93,  0.01,  1.00, 1.00, -0.15),
+        ("Extra (1)",  6,  0.31,  1.18,  0.01,  1.00, 1.00, -0.15),
+        ("FG",        11,  1.40,  0.28,  0.00,  0.20, 0.24, -0.01),
+        ("FG2",        3,  1.47,  0.03,  0.00,  0.14, 0.17,  0.17),
+        ("Twirl",     11,  0.00,  1.28, -0.50,  1.00, 1.00, -0.05),
+        ("Extra (2)", 14, -0.49,  0.59, -0.50,  0.93, 0.93, -0.05),
+        ("Thick",      2,  0.05,  1.10, -1.00,  1.00, 1.00, -0.04),
+        ("Thick (1)", 10, -0.40,  0.33, -1.00,  0.92, 0.92, -0.08),
+        ("Extra (4)",  6, -0.27,  0.42, -2.00,  0.98, 0.98,  0.99),
+        ("Extra 2",    3, -1.33,  0.77, -3.00, -1.00, 1.00,  0.41),
+    ]
+    DMG_OMIT = {"Standard", "Standard 2", "Twirl", "Thick"}
+
+    def build_vine_cluster(omit_names: set, dim: float = 1.0) -> Image.Image:
+        cw, ch = 220, 260
+        can = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        ppu = 24.0
+        for sname, sid, lpx, lpy, lpz, lsx, lsy, lrz in sorted(MV_STRANDS, key=lambda t: -t[4]):
+            if sname in omit_names or sid not in mv_frames:
+                continue
+            im = mv_frames[sid]
+            dw = max(2, int(round(im.width * abs(lsx))))
+            dh = max(2, int(round(im.height * abs(lsy))))
+            sim = im.resize((dw, dh), Image.LANCZOS)
+            if lsx < 0:
+                sim = sim.transpose(Image.FLIP_LEFT_RIGHT)
+            if lsy < 0:
+                sim = sim.transpose(Image.FLIP_TOP_BOTTOM)
+            deg = math.degrees(2.0 * math.asin(max(-1.0, min(1.0, lrz))))
+            if abs(deg) > 1.0:
+                sim = sim.rotate(deg, resample=Image.BILINEAR, expand=True)
+            px = int(round(cw * 0.5 + lpx * ppu - sim.width * 0.5))
+            py = int(round(ch * 0.55 - lpy * ppu - sim.height * 0.5))
+            can.alpha_composite(sim, (px, py))
+        if dim < 0.99:
+            pxs = can.load()
+            for yy in range(can.height):
+                for xx in range(can.width):
+                    rr, gg, bb, aa = pxs[xx, yy]
+                    if aa:
+                        pxs[xx, yy] = (int(rr * dim), int(gg * dim), int(bb * dim), aa)
+        return fit_max(can, 128)
+
     bar_items = []
-    for k in ("Moss_Thick_Vine_standard0001", "Moss_Thick_Vine_right0000"):
-        if k in aspid_sps:
-            bar_items.append(("vine_wall", fit_max(aspid_sps[k], 128)))
-            break
+    if mv_frames:
+        bar_items.append(("vine_wall", build_vine_cluster(set(), 1.0)))
+        bar_items.append(("vine_damaged", build_vine_cluster(DMG_OMIT, 0.85)))
     else:
-        print("  MISS barrier sprite: vine_wall")
-    for k in ("moss_wall_vine_growth", "Moss_Thick_Vine_right0000"):
-        if k in aspid_sps:
-            bar_items.append(("vine_damaged", fit_max(aspid_sps[k], 128)))
-            break
-    else:
-        print("  MISS barrier sprite: vine_damaged")
+        print("  MISS barrier tk2d collection: Moss Vine Cln")
     write_both("ss_barrier.spr", bar_items, maxsize=256)
 
     # 8. ss_collectables.spr — ALL 7 collectible archetypes' authentic world sprites, UI icons, and FX!
@@ -456,9 +599,16 @@ def main():
     add_sprite("fossil_intact",  shell_sps, ("shell_shard_fossil__0009_large_uni", "shell_shard_fossil__0006_large_uni"), 44)
     add_sprite("fossil_broken",  shell_sps, ("shell_shard_fossil__0005_large_uni_base", "shell_shard_fossil__0000_large_round_base"), 32)
 
-    # Archetype 5: Chest closed & opened (intact pile vs shattered lid piece)
-    add_sprite("chest_closed",   core_sps, ("song_shard__0011_under_chest",), 46)
-    add_sprite("chest_opened",   core_sps, ("song_shard__0006_under_chest_piece1",), 42)
+    # Archetype 5: Real Bone Chest Moss (closed id=0, opened id=6 from tk2dcollections_assets_areatutorial.bundle)
+    chest_tk = crop_tk2d_by_ids("tk2dcollections_assets_areatutorial.bundle", "Bone Chest Moss Cln", [0, 6])
+    if 0 in chest_tk:
+        col_items.append(("chest_closed", fit_max(chest_tk[0], 46)))
+    else:
+        add_sprite("chest_closed", core_sps, ("song_shard__0011_under_chest",), 46)
+    if 6 in chest_tk:
+        col_items.append(("chest_opened", fit_max(chest_tk[6], 46)))
+    else:
+        add_sprite("chest_opened", core_sps, ("song_shard__0006_under_chest_piece1",), 42)
 
     # Archetype 7: Lost Flea idle + fly-away frames
     add_sprite("flea_0",         flea_sps, ("flea_travel_left0000",), 32)

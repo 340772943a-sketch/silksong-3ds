@@ -26,7 +26,7 @@ SKIP_KW = ('sceneborder', 'feathered edge', 'black_fader', 'black_solid',
            'remasker', 'soft_masker', 'water_fog', 'fader', 'vignette',
            'msk_', 'temp fog', 'haze2')
 COLLECT_SKIP_RE = re.compile(
-    r'(?:^|[/ _-])(?:collectable[_ ]item[_ ]pickup|moss[_ ]berry[_ ]fruit|mossberry[_ ]pickup|fruit[_ ]shine|heart[_ ]piece|mask[_ ]shard|spool[_ ]fragment|silk[_ ]spool[_ ]piece|pale[_ ]oil|shiny[_ ]item)(?:$|[/ _\-(0-9])',
+    r'(?:^|[/ _-])(?:collectable[_ ]item[_ ]pickup|moss[_ ]berry[_ ]fruit|mossberry[_ ]pickup|fruit[_ ]shine|heart[_ ]piece|mask[_ ]shard|spool[_ ]fragment|silk[_ ]spool[_ ]piece|pale[_ ]oil|shiny[_ ]item|one[_ ]way[_ ]vinewall|moss[_ ]vine[_ ]cluster|shell[_ ]shard[_ ]fossil|rosary[_ ]string_(?:small|medium|large))(?:$|[/ _\-(0-9])',
     re.I
 )
 
