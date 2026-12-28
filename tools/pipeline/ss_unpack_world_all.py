@@ -170,18 +170,21 @@ def find_dry_spawn(rw, rh, solid, waters):
 
 def classify_enemy(gn, hp, sc):
     n = gn.lower()
-    if (hp >= 110 or "boss" in sc or "mother" in n or "skull king" in n or
+    if "spike" not in n and (
+        hp >= 110 or "boss" in sc or "mother" in n or "skull king" in n or
         "lace" in n or "bell beast" in n or "widow" in n or "splinter" in n or
         "chorus" in n or "moorwing" in n or "trobbio" in n or "phantom" in n or
         "first sinner" in n or "grand mother" in n or "last judge" in n):
         return "boss"
     if any(k in n for k in ("fly", "gull", "aspid", "mosquito", "wasp", "bat", "moth",
                             "bird", "spitter", "drone", "bee", "wisp", "crow", "vampire",
-                            "bellfly", "hover", "float", "wing", "kite")):
+                            "bellfly", "hover", "float", "wing", "kite",
+                            "jelly", "circler", "drifter", "swimmer", "clam air", "clam_air",
+                            "flock", "puffer", "balloon", "squid", "ghost", "spirit")):
         return "fly"
     return "crawler"
 
-def process_scene(bp):
+def process_scene(bp, enemies_only=False):
     sc = os.path.basename(bp)[:-7].lower()
     if sc in SKIP_SCENES or sc.startswith("cinematic_"):
         return None
@@ -301,11 +304,18 @@ def process_scene(bp):
                 if is_black_thread(gid):
                     continue
                 gn = gos.get(gid, "Enemy")
-                if any(skip in gn.lower() for skip in ("corpse", "cocoon", "summon", "blocker", "dummy")):
+                glow = gn.lower()
+                if any(skip in glow for skip in ("corpse", "cocoon", "summon", "blocker", "dummy",
+                                                 "splinter queen spike", "splinter_queen_spike",
+                                                 "pierce dmg receiver", "pierce_dmg_receiver",
+                                                 "music box bell", "music_box_bell",
+                                                 "red_memory_silk_pod")):
                     continue
                 hp = int(d.get("hp") or d.get("initHp") or 15)
                 if hp <= 0: hp = 15
-                geo = int(d.get("smallGeoDrops") or 0)
+                geo = (int(d.get("smallGeoDrops") or 0)
+                       + 5 * int(d.get("mediumGeoDrops") or 0)
+                       + 25 * int(d.get("largeGeoDrops") or 0))
                 sh  = int(d.get("shellShardDrops") or 0)
                 wx, wy = wpos(gid)
                 kind = classify_enemy(gn, hp, sc)
@@ -354,38 +364,42 @@ def process_scene(bp):
     elif sc == "tut_03": sx, sy = 58.0, 16.5
     elif sc == "bonetown": sx, sy = 120.0, 6.5
 
-    # Write .room (only if not already present so baked visual rooms keep exact header)
-    rp = os.path.join(ROOMS_DIR, f"{sc}.room")
-    if not os.path.exists(rp):
-        with open(rp, "wb") as f:
-            f.write(b"HKRM")
-            f.write(struct.pack("<HHHHff", 3, rw, rh, 0, sx, sy))
-            f.write(pad32("") + pad32("") + pad32(sc) + pad32(""))
-            f.write(struct.pack("<HH", 1, 0))
-            f.write(solid_bytes)
+    if not enemies_only:
+        # Write .room (only if not already present so baked visual rooms keep exact header)
+        rp = os.path.join(ROOMS_DIR, f"{sc}.room")
+        if not os.path.exists(rp):
+            with open(rp, "wb") as f:
+                f.write(b"HKRM")
+                f.write(struct.pack("<HHHHff", 3, rw, rh, 0, sx, sy))
+                f.write(pad32("") + pad32("") + pad32(sc) + pad32(""))
+                f.write(struct.pack("<HH", 1, 0))
+                f.write(solid_bytes)
 
-    # Write SSM3 .meta
-    mp = os.path.join(ROOMS_DIR, f"{sc}.meta")
-    with open(mp, "wb") as f:
-        f.write(b"SSM3")
-        f.write(struct.pack("<HH", len(locks), len(gates)))
-        for x0, y0, x1, y1 in locks:
-            f.write(struct.pack("<ffff", x0, y0, x1, y1))
-        for gn, tgt, ent, x0, y0, x1, y1, ex, ey in gates:
-            f.write(struct.pack("<16s16s16sffffff",
-                                gn.encode()[:15], tgt.encode()[:15], ent.encode()[:15],
-                                x0, y0, x1, y1, ex, ey))
-        f.write(struct.pack("<ffffffffff", dc[0], dc[1], dc[2], dc[3], hl[0], hl[1], hl[2], hl[3], inten, sat))
+        # Write SSM3 .meta
+        mp = os.path.join(ROOMS_DIR, f"{sc}.meta")
+        with open(mp, "wb") as f:
+            f.write(b"SSM3")
+            f.write(struct.pack("<HH", len(locks), len(gates)))
+            for x0, y0, x1, y1 in locks:
+                f.write(struct.pack("<ffff", x0, y0, x1, y1))
+            for gn, tgt, ent, x0, y0, x1, y1, ex, ey in gates:
+                f.write(struct.pack("<16s16s16sffffff",
+                                    gn.encode()[:15], tgt.encode()[:15], ent.encode()[:15],
+                                    x0, y0, x1, y1, ex, ey))
+            f.write(struct.pack("<ffffffffff", dc[0], dc[1], dc[2], dc[3], hl[0], hl[1], hl[2], hl[3], inten, sat))
 
     return dict(scene=sc, w=rw, h=rh, spawn=(sx, sy), waters=waters,
                 benches=benches, enemies=enemies, pickups=pickups, ngates=len(gates))
 
 def main():
+    import shutil
+    enemies_only = "--enemies-only" in sys.argv[1:]
     bundles = sorted(glob.glob(f"{SCENES_DIR}/*.bundle"))
-    print(f"Unpacking ALL {len(bundles)} Silksong scenes across 10 workers...", flush=True)
+    mode = "ENEMIES-ONLY" if enemies_only else "FULL"
+    print(f"Unpacking ALL {len(bundles)} Silksong scenes ({mode}) across 10 workers...", flush=True)
     results = []
     with ProcessPoolExecutor(max_workers=10) as ex:
-        futs = {ex.submit(process_scene, bp): bp for bp in bundles}
+        futs = {ex.submit(process_scene, bp, enemies_only): bp for bp in bundles}
         done = 0
         for fut in as_completed(futs):
             done += 1
@@ -412,6 +426,18 @@ def main():
                 species[base_sp] = dict(name=base_sp, kind=kind, hp=hp, geo=geo, shards=sh, room=sc, x=ex, y=ey)
         for pnm, px, py in r["pickups"]:
             all_pickups.append(f"{sc} {pnm} {px:.2f} {py:.2f}\n")
+
+    if enemies_only:
+        ep = f"{ROOMS_DIR}/enemies.txt"
+        open(ep, "w").writelines(all_enemies)
+        hd_rooms = os.path.join(WORK_DIR, "romfs_hd", "rooms")
+        if os.path.isdir(hd_rooms):
+            shutil.copy2(ep, os.path.join(hd_rooms, "enemies.txt"))
+        kc = {}
+        for l in all_enemies:
+            k = l.split()[1]; kc[k] = kc.get(k, 0) + 1
+        print(f"\nDONE (enemies-only)! enemies={len(all_enemies)} | kinds={kc} | species={len(species)}")
+        return
 
     open(f"{ROOMS_DIR}/spawns.txt", "w").writelines(all_spawns)
     open(f"{ROOMS_DIR}/water.txt", "w").writelines(all_waters)

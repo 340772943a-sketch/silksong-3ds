@@ -1246,14 +1246,17 @@ static EnemyAIStyle classify_enemy_ai(const char *nm, EnemyKind kind) {
         strstr(nm, "Charger") || strstr(nm, "Brute"))
         return AI_CRAWL_ROLLER;
     if (strstr(nm, "Spitter") || strstr(nm, "Cannon") || strstr(nm, "Hookshot") ||
-        strstr(nm, "Throw") || strstr(nm, "Bomber") || strstr(nm, "Slinger"))
+        strstr(nm, "Throw") || strstr(nm, "Bomber") || strstr(nm, "Slinger") ||
+        strstr(nm, "Tar_Slug"))
         return AI_CRAWL_RANGED;
     if (strstr(nm, "Hopper") || strstr(nm, "Mite") || strstr(nm, "Pilgrim_01") ||
         strstr(nm, "Blade_Spider") || strstr(nm, "Pouncer") || strstr(nm, "Flea") || strstr(nm, "Scuttler") ||
-        strstr(nm, "Dustroach") || strstr(nm, "Skater") || strstr(nm, "Grasshopper") || strstr(nm, "Prawn"))
+        strstr(nm, "Dustroach") || strstr(nm, "Skater") || strstr(nm, "Grasshopper") || strstr(nm, "Prawn") ||
+        strstr(nm, "Crypt_Worm") || strstr(nm, "Fields_Goomba"))
         return AI_CRAWL_HOPPER;
     if (strstr(nm, "Bone_Hunter") || strstr(nm, "Song_Reed") || strstr(nm, "Dock_Worker") ||
         strstr(nm, "Pilgrim_02") || strstr(nm, "Pilgrim_03") || strstr(nm, "Song_Pilgrim") ||
+        strstr(nm, "Pilgrim") || strstr(nm, "Swamp_Goomba") || strstr(nm, "Slammer") || strstr(nm, "Slasher") ||
         strstr(nm, "Pirate") || strstr(nm, "Scholar") || strstr(nm, "Sentry") || strstr(nm, "Shield") ||
         strstr(nm, "Coral_Warrior") || strstr(nm, "Crowman") || strstr(nm, "Puncher") ||
         strstr(nm, "Ant_") || strstr(nm, "Guard") || strstr(nm, "Automaton"))
@@ -2490,8 +2493,12 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
             burst_parts(e->x, e->y, 16, 9.0f, 0.45f, 3.0f, 15.0f, 150, 225, 125);
             ss_audio_sfx("enemy_die");
             int ndrop = e->geoDrop > 0 ? (e->geoDrop > 8 ? 8 : e->geoDrop) : 0;
-            for (int r = 0; r < ndrop; r++)
-                spawn_drop(0, e->x, e->y, (r - ndrop * 0.5f) * 2.2f, 6.0f + (r & 1) * 2.5f);
+            if (ndrop > 0) {
+                int base = e->geoDrop / ndrop;
+                int rem  = e->geoDrop % ndrop;
+                for (int r = 0; r < ndrop; r++)
+                    spawn_drop_val(0, e->x, e->y, (r - ndrop * 0.5f) * 2.2f, 6.0f + (r & 1) * 2.5f, base + (r < rem ? 1 : 0));
+            }
             // Authentic Aspid Collector mossberry drop in bone_01b / bone_05b / bonegrave / bonetown!
             if (e->kind == EK_FLY &&
                 (!strcmp(R.id, "bone_01b") || !strcmp(R.id, "bone_05b") || !strcmp(R.id, "bonegrave") || !strcmp(R.id, "bonetown")) &&
