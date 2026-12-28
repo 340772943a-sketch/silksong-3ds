@@ -127,7 +127,8 @@ def snap_open(sid, x, y, rw, rh):
         return bool((solid[byte_i] >> (idx & 7)) & 1)
 
     ix, iy = int(x), int(y)
-    if not is_s(ix, iy):
+    # Only snap if deeply buried inside solid terrain (center AND all 4 cardinal neighbors solid).
+    if not (is_s(ix, iy) and is_s(ix - 1, iy) and is_s(ix + 1, iy) and is_s(ix, iy - 1) and is_s(ix, iy + 1)):
         return x, y
     for r in range(1, 7):
         for dy in range(-r, r + 1):
@@ -148,7 +149,7 @@ def scan_scene(args):
     except Exception:
         return sname, []
 
-    gos, trs, go_to_tr = {}, {}, {}
+    gos, trs, go_to_tr, col_off = {}, {}, {}, {}
     for o in env.objects:
         t = o.type.name
         if t == "GameObject":
@@ -166,6 +167,17 @@ def scan_scene(args):
                 gid = d.get("m_GameObject", {}).get("m_PathID", 0)
                 trs[o.path_id] = (lp["x"], lp["y"], ls["x"], ls["y"], rot, par, gid)
                 go_to_tr[gid] = o.path_id
+            except Exception:
+                pass
+        elif t in ("BoxCollider2D", "CircleCollider2D"):
+            try:
+                d = o.read_typetree()
+                if not d.get("m_Enabled", 1):
+                    continue
+                gid = d.get("m_GameObject", {}).get("m_PathID", 0)
+                if gid not in col_off:
+                    off = d.get("m_Offset", {})
+                    col_off[gid] = (float(off.get("x", 0.0)), float(off.get("y", 0.0)))
             except Exception:
                 pass
 
@@ -189,6 +201,17 @@ def scan_scene(args):
         res = (x, y, sx, sy, rot)
         world_cache[tid] = res
         return res
+
+    def get_col_pos(gid):
+        wx, wy, sx, sy, rot = get_world(go_to_tr.get(gid, 0))
+        if gid in col_off:
+            ox, oy = col_off[gid]
+            rad = math.radians(rot)
+            ca, sa = math.cos(rad), math.sin(rad)
+            lx, ly = ox * sx, oy * sy
+            wx += lx * ca - ly * sa
+            wy += lx * sa + ly * ca
+        return wx, wy
 
     def is_valid_active(gid):
         tid = go_to_tr.get(gid, 0)
@@ -232,7 +255,7 @@ def scan_scene(args):
                 except Exception:
                     pass
             kind = classify_item(item_name, gn)
-            wx, wy, _, _, _ = get_world(go_to_tr.get(gid, 0))
+            wx, wy = get_col_pos(gid)
             if 0.8 <= wx <= rw - 0.8 and 0.8 <= wy <= rh - 0.8:
                 wx, wy = snap_open(sname, wx, wy, rw, rh)
                 found.append((kind, round(wx, 2), round(wy, 2)))
@@ -243,7 +266,7 @@ def scan_scene(args):
         if low in ("moss_berry_fruit", "mossberry pickup") or "mossberry_pickup" in low:
             if not is_valid_active(gid):
                 continue
-            wx, wy, _, _, _ = get_world(go_to_tr.get(gid, 0))
+            wx, wy = get_col_pos(gid)
             if 0.8 <= wx <= rw - 0.8 and 0.8 <= wy <= rh - 0.8:
                 wx, wy = snap_open(sname, wx, wy, rw, rh)
                 found.append(("moss_berry", round(wx, 2), round(wy, 2)))

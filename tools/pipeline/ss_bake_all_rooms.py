@@ -8,7 +8,7 @@ in the same area (5-8x faster, bounded RAM). Uses the clean pipeline:
   - Applies official Unity ColorCorrectionCurves LUT per room
   - Preserves existing verified bit-packed .room files (writes .lyr only)
 """
-import gc, json, math, os, struct, sys, time, warnings, zlib
+import gc, json, math, os, re, struct, sys, time, warnings, zlib
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import numpy as np
 from PIL import Image, ImageFilter
@@ -25,6 +25,10 @@ CATALOG = os.path.join(WORK, "world_catalog.json")
 SKIP_KW = ('sceneborder', 'feathered edge', 'black_fader', 'black_solid',
            'remasker', 'soft_masker', 'water_fog', 'fader', 'vignette',
            'msk_', 'temp fog', 'haze2')
+COLLECT_SKIP_RE = re.compile(
+    r'(?:^|[/ _-])(?:collectable[_ ]item[_ ]pickup|moss[_ ]berry[_ ]fruit|mossberry[_ ]pickup|fruit[_ ]shine|heart[_ ]piece|mask[_ ]shard|spool[_ ]fragment|silk[_ ]spool[_ ]piece|pale[_ ]oil|shiny[_ ]item)(?:$|[/ _\-(0-9])',
+    re.I
+)
 
 def bake_one_room(scene_id, cache):
     room_path = os.path.join(ROOMS_DIR, f"{scene_id}.room")
@@ -109,6 +113,23 @@ def bake_one_room(scene_id, cache):
                 scene_grade = (sat, curves)
                 break
 
+    path_cache = {}
+    def get_go_path(go_id):
+        if go_id in path_cache: return path_cache[go_id]
+        parts, cur, seen = [], go_id, set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            parts.append(go_name.get(cur, ""))
+            tid = go_tf.get(cur, 0)
+            d = tf_map.get(tid)
+            if not d: break
+            fp = d.get("m_Father", {}).get("m_PathID", 0)
+            if not fp or fp not in tf_map: break
+            cur = tf_map[fp]["m_GameObject"]["m_PathID"]
+        res = "/".join(reversed(parts))
+        path_cache[go_id] = res
+        return res
+
     sprites = []
     for o in env.objects:
         if o.type.name != "SpriteRenderer": continue
@@ -118,6 +139,7 @@ def bake_one_room(scene_id, cache):
         gn = go_name.get(go_id, "").lower()
         if any(k in gn for k in SKIP_KW): continue
         if not is_go_active(go_id): continue
+        if COLLECT_SKIP_RE.search(get_go_path(go_id)): continue
         sp_info = cache.resolve_sprite(o.assets_file, d.get("m_Sprite", {}))
         if not sp_info: continue
         wx, wy, wz, sx, sy, rot = get_world(go_tf.get(go_id, 0))

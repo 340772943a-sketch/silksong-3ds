@@ -53,18 +53,66 @@ REQUIRED_PIPELINE_SCRIPTS = [
 ]
 
 
-def check_dependencies() -> None:
+def _get_mod_version(mod_name: str) -> str:
+    try:
+        m = __import__(mod_name)
+        return str(getattr(m, "__version__", "ok"))
+    except Exception:
+        return "ok"
+
+
+def check_dependencies(auto_install: bool = False) -> None:
+    if sys.version_info < (3, 9):
+        sys.exit(
+            f"[ERROR] Python >= 3.9 is required (found {sys.version_info.major}.{sys.version_info.minor})."
+        )
+    print(f"[DEPS] Python {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro} OK", flush=True)
+
     missing = []
     for mod, pkg in REQUIRED_MODULES:
         try:
             __import__(mod)
+            print(f"[DEPS]   + {pkg:14s} ({_get_mod_version(mod)})", flush=True)
         except ImportError:
+            print(f"[DEPS]   - {pkg:14s} MISSING", flush=True)
             missing.append(pkg)
+
     if missing:
-        sys.exit(
-            f"[ERROR] Missing Python packages: {', '.join(missing)}\n"
-            f"        Run: pip install -r tools/requirements.txt"
-        )
+        req_file = Path(__file__).resolve().parent / "requirements.txt"
+        if auto_install and req_file.is_file():
+            print(f"[DEPS] Auto-installing missing packages from {req_file}...", flush=True)
+            res = subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(req_file)])
+            if res.returncode != 0:
+                sys.exit("[ERROR] Automatic pip install failed. Install manually with: pip install -r tools/requirements.txt")
+            still_missing = []
+            for mod, pkg in REQUIRED_MODULES:
+                try:
+                    __import__(mod)
+                    print(f"[DEPS]   + {pkg:14s} ({_get_mod_version(mod)}) [installed]", flush=True)
+                except ImportError:
+                    still_missing.append(pkg)
+            if still_missing:
+                sys.exit(f"[ERROR] Packages still missing after install: {', '.join(still_missing)}")
+        else:
+            sys.exit(
+                f"[ERROR] Missing Python packages: {', '.join(missing)}\n"
+                f"        Install with: pip install -r tools/requirements.txt\n"
+                f"        Or re-run with: --auto-install"
+            )
+
+    optional_cli = [
+        ("ffmpeg",     "audio/music/video transcoding (apt/pacman/brew install ffmpeg)"),
+        ("mkromfs3ds", "fast RomFS packing (optional; built-in pure-Python packer used if absent)"),
+        ("bannertool", "CIA banner/icon generation (required only when compiling .cia)"),
+        ("makerom",    "CIA packaging (required only when compiling .cia)"),
+    ]
+    for tool, note in optional_cli:
+        path = shutil.which(tool)
+        if path:
+            print(f"[DEPS]   + {tool:14s} ({path})", flush=True)
+        else:
+            print(f"[DEPS]   ~ {tool:14s} not found — {note}", flush=True)
+
     import UnityPy
     UnityPy.config.FALLBACK_UNITY_VERSION = "6000.0.61f1"
 
@@ -316,10 +364,11 @@ def main() -> None:
     ap.add_argument("--stage-dir", default="", help="Optional pre-staged romfs directory to pack directly")
     ap.add_argument("--skip-audio", action="store_true", help="Skip audio/music conversion stages")
     ap.add_argument("--skip-video", action="store_true", help="Skip cinematic video conversion stage")
+    ap.add_argument("--auto-install", action="store_true", help="Automatically install missing Python dependencies via pip")
     ap.add_argument("--check-only", action="store_true", help="Validate game dir, dependencies, bundles, and pipeline scripts only")
     args = ap.parse_args()
 
-    check_dependencies()
+    check_dependencies(auto_install=args.auto_install)
 
     pipe_dir = Path(__file__).resolve().parent / "pipeline"
     missing_scripts = [s for s in REQUIRED_PIPELINE_SCRIPTS if not (pipe_dir / s).is_file()]

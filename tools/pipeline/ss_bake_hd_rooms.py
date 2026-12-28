@@ -25,6 +25,10 @@ NPC_SKIP_RE = re.compile(
     r'(?:^|[/ _-])(?:npc|npcs|mr[_ ]mushroom[_ ]npc|mr_mushroom_ambient|shakra|sherma|garmond|fleamaster|fleamember|shopkeeper|shopkeep|battle[_ ]gate|mossbone[_ ]mother|lace[_ ]boss|silk[_ ]boss|black[_ ]thread[_ ]world|lace[_ ]meet|lost[_ ]lace[_ ]boss)(?:$|[/ _\-(0-9])',
     re.I
 )
+COLLECT_SKIP_RE = re.compile(
+    r'(?:^|[/ _-])(?:collectable[_ ]item[_ ]pickup|moss[_ ]berry[_ ]fruit|mossberry[_ ]pickup|fruit[_ ]shine|heart[_ ]piece|mask[_ ]shard|spool[_ ]fragment|silk[_ ]spool[_ ]piece|pale[_ ]oil|shiny[_ ]item)(?:$|[/ _\-(0-9])',
+    re.I
+)
 
 def pick_hd_ppu(rw, rh):
     # Target 32 PPU (2x SD). Cap canvas pixel count <= 28M px (~112MB RGBA per layer) for safe 8-worker RAM.
@@ -145,7 +149,8 @@ def bake_one_room_hd(scene_id, cache):
         gn = go_name.get(go_id, "").lower()
         if any(k in gn for k in SKIP_KW): continue
         if not is_go_active(go_id): continue
-        if NPC_SKIP_RE.search(get_go_path(go_id)): continue
+        go_path = get_go_path(go_id)
+        if NPC_SKIP_RE.search(go_path) or COLLECT_SKIP_RE.search(go_path): continue
         sp_info = cache.resolve_sprite(o.assets_file, d.get("m_Sprite", {}))
         if not sp_info: continue
         wx, wy, wz, sx, sy, rot = get_world(go_tf.get(go_id, 0))

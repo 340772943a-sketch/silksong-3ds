@@ -66,7 +66,7 @@ def scan_scene(args):
     except Exception:
         return sname, [], [], []
 
-    gos, trs, go_to_tr = {}, {}, {}
+    gos, trs, go_to_tr, col_off = {}, {}, {}, {}
     for o in env.objects:
         t = o.type.name
         if t == "GameObject":
@@ -84,6 +84,17 @@ def scan_scene(args):
                 gid = d.get("m_GameObject", {}).get("m_PathID", 0)
                 trs[o.path_id] = (lp["x"], lp["y"], ls["x"], ls["y"], rot, par, gid)
                 go_to_tr[gid] = o.path_id
+            except Exception:
+                pass
+        elif t in ("BoxCollider2D", "CircleCollider2D"):
+            try:
+                d = o.read_typetree()
+                if not d.get("m_Enabled", 1):
+                    continue
+                gid = d.get("m_GameObject", {}).get("m_PathID", 0)
+                if gid not in col_off:
+                    off = d.get("m_Offset", {})
+                    col_off[gid] = (float(off.get("x", 0.0)), float(off.get("y", 0.0)))
             except Exception:
                 pass
 
@@ -209,7 +220,14 @@ def scan_scene(args):
             kind = 4
         if kind < 0:
             continue
-        wx, wy, _, _, _ = get_world(go_to_tr.get(gid, 0))
+        wx, wy, sx, sy, rot = get_world(go_to_tr.get(gid, 0))
+        if gid in col_off:
+            ox, oy = col_off[gid]
+            rad = math.radians(rot)
+            ca, sa = math.cos(rad), math.sin(rad)
+            lx, ly = ox * sx, oy * sy
+            wx += lx * ca - ly * sa
+            wy += lx * sa + ly * ca
         if 0.8 <= wx <= rw - 0.8 and 0.8 <= wy <= rh - 0.8:
             mechs.append((kind, round(wx, 2), round(wy, 2)))
 

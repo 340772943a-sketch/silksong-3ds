@@ -67,11 +67,54 @@ echo "==> Silksong 3DS Builder (mode=$MODE)"
 echo "    Game dir : $GAME_DIR"
 echo "    Out dir  : $OUT_DIR"
 
-# Check system dependencies
-command -v python3 >/dev/null 2>&1 || { echo "[ERROR] python3 is required."; exit 1; }
-if ! command -v ffmpeg >/dev/null 2>&1; then
-  echo "[WARN] ffmpeg not found in PATH — audio transcoding will be skipped unless ffmpeg is installed."
-fi
+check_deps() {
+  echo "==> Checking system dependencies..."
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "[ERROR] python3 is required (>= 3.9)."
+    exit 1
+  fi
+  PY_OK=$(python3 -c 'import sys; print(1 if sys.version_info >= (3, 9) else 0)')
+  PY_VER=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')
+  if [[ "$PY_OK" != "1" ]]; then
+    echo "[ERROR] Python >= 3.9 is required (found $PY_VER)."
+    exit 1
+  fi
+  echo "    [OK] python3 $PY_VER"
+
+  if ! python3 -m venv --help >/dev/null 2>&1; then
+    echo "[ERROR] python3-venv module is missing."
+    echo "        On Debian/Ubuntu: sudo apt install python3-venv"
+    exit 1
+  fi
+
+  if command -v ffmpeg >/dev/null 2>&1; then
+    echo "    [OK] ffmpeg ($(command -v ffmpeg))"
+  else
+    echo "    [WARN] ffmpeg not found — audio/video transcoding will be skipped."
+    echo "           Install: sudo apt install ffmpeg  |  sudo pacman -S ffmpeg  |  brew install ffmpeg"
+  fi
+
+  if [[ "$BUILD_CIA" -eq 1 ]]; then
+    local missing_cia=0
+    if [[ -z "${DEVKITARM:-}" ]]; then
+      echo "    [ERROR] DEVKITARM is not set. Install devkitPro (3ds-dev) to compile .cia."
+      missing_cia=1
+    fi
+    for t in make makerom bannertool; do
+      if command -v "$t" >/dev/null 2>&1; then
+        echo "    [OK] $t ($(command -v "$t"))"
+      else
+        echo "    [ERROR] '$t' not found in PATH (required with --cia)."
+        missing_cia=1
+      fi
+    done
+    if [[ "$missing_cia" -ne 0 ]]; then
+      exit 1
+    fi
+  fi
+}
+
+check_deps
 
 # Create/update local Python virtualenv
 VENV_DIR="$SCRIPT_DIR/.venv"
@@ -82,12 +125,19 @@ fi
 "$VENV_DIR/bin/pip" install -q --upgrade pip
 "$VENV_DIR/bin/pip" install -q -r "$SCRIPT_DIR/tools/requirements.txt"
 
+echo "==> Running pre-flight dependency & game check..."
+"$VENV_DIR/bin/python" "$SCRIPT_DIR/tools/ss_build_romfs.py" \
+  --game-dir "$GAME_DIR" \
+  --mode "$MODE" \
+  --check-only
+
 mkdir -p "$OUT_DIR"
 echo "==> Extracting & packing $MODE RomFS (this uses your own PC Silksong files)..."
 "$VENV_DIR/bin/python" "$SCRIPT_DIR/tools/ss_build_romfs.py" \
   --game-dir "$GAME_DIR" \
   --mode "$MODE" \
-  --out-dir "$OUT_DIR"
+  --out-dir "$OUT_DIR" \
+  --auto-install
 
 if [[ "$BUILD_CIA" -eq 1 ]]; then
   echo "==> Building 3DS CIA..."

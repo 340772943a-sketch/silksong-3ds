@@ -354,6 +354,27 @@ def build_room(scene_id, out_dir):
 
     # Gather SpriteRenderers for baking (skip opening faders / scene border / secret masks / water_fog shaders)
     SKIP_KW = ('sceneborder', 'feathered edge', 'black_fader', 'black_solid', 'remasker', 'soft_masker', 'water_fog', 'fader', 'vignette', 'msk_', 'temp fog', 'haze2')
+    import re
+    COLLECT_SKIP_RE = re.compile(
+        r'(?:^|[/ _-])(?:collectable[_ ]item[_ ]pickup|moss[_ ]berry[_ ]fruit|mossberry[_ ]pickup|fruit[_ ]shine|heart[_ ]piece|mask[_ ]shard|spool[_ ]fragment|silk[_ ]spool[_ ]piece|pale[_ ]oil|shiny[_ ]item)(?:$|[/ _\-(0-9])',
+        re.I
+    )
+    path_cache = {}
+    def get_go_path(go_id):
+        if go_id in path_cache: return path_cache[go_id]
+        parts, cur, seen = [], go_id, set()
+        while cur and cur not in seen:
+            seen.add(cur)
+            parts.append(go_name.get(cur, ''))
+            tid = go_tf.get(cur, 0)
+            d = tf_map.get(tid)
+            if not d: break
+            fp = d.get('m_Father', {}).get('m_PathID', 0)
+            if not fp or fp not in tf_map: break
+            cur = tf_map[fp]['m_GameObject']['m_PathID']
+        res = '/'.join(reversed(parts))
+        path_cache[go_id] = res
+        return res
     sprites = []
     skipped_inactive = 0
     skipped_nospr = 0
@@ -369,6 +390,8 @@ def build_room(scene_id, out_dir):
             continue
         if not is_go_active(go_id):
             skipped_inactive += 1
+            continue
+        if COLLECT_SKIP_RE.search(get_go_path(go_id)):
             continue
         sp_info = cache.resolve_sprite(o.assets_file, d.get('m_Sprite', {}))
         if not sp_info:

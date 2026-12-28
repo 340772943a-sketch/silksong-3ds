@@ -291,7 +291,7 @@ typedef struct {
     u16 *nameFrame;
 } SpriteSet;
 
-static SpriteSet S_HORNET, S_UI, S_MAPS, S_ENEMY, S_ENEMY_WORLD, S_FX, S_PROPS, S_TITLE, S_HUDSILK, S_BARRIER, S_COCOON, S_EXTRA;
+static SpriteSet S_HORNET, S_UI, S_MAPS, S_ENEMY, S_ENEMY_WORLD, S_FX, S_PROPS, S_TITLE, S_HUDSILK, S_BARRIER, S_COCOON, S_EXTRA, S_COLLECT;
 static float g_splashT = 2.2f;       // Official Team Cherry opening logo splash (ZH/EN)
 static float g_saveIconT = 0.0f;     // Official auto-save checkpoint indicator timer
 static float g_upgPopT = 0.0f;       // Official Spool / Mask / Ability upgrade popup timer
@@ -3104,7 +3104,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         // Knock down & collect nearby moss_berry with needle slash!
         for (int i = 0; i < R.npickups; i++) {
             if (!R.pickups[i].collected && !strcmp(R.pickups[i].kind, "moss_berry") &&
-                fabsf(R.pickups[i].x - sx) < 2.8f && fabsf(R.pickups[i].y - sy) < 2.8f) {
+                fabsf(R.pickups[i].x - sx) < 2.2f && fabsf(R.pickups[i].y - sy) < 2.4f) {
                 R.pickups[i].collected = true;
                 pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
                 unlock_pickup_kind(R.pickups[i].kind);
@@ -3598,6 +3598,25 @@ static void extra_draw(const char *name, float cx, float cy, float sc, float z) 
     C2D_DrawImageAt(f->img, floorf(cx + f->ox * sc), floorf(cy + f->oy * sc), z, NULL, sc, sc);
 }
 
+static void collect_draw_idx(int fi, float cx, float cy, float sc, float z) {
+    if (fi < 0 || fi >= S_COLLECT.nframes) return;
+    const Frame *f = &S_COLLECT.frames[fi];
+    C2D_DrawImageAt(f->img, floorf(cx + f->ox * sc), floorf(cy + f->oy * sc), z, NULL, sc, sc);
+}
+
+static void draw_shiny_fx(float sx, float sy, float phase, float sc) {
+    static const char *const SHINY_NAMES[8] = {
+        "shiny_0", "shiny_1", "shiny_2", "shiny_3",
+        "shiny_4", "shiny_5", "shiny_6", "shiny_7"
+    };
+    float cyc = fmodf(g_uiClock * 1.4f + phase, 2.2f);
+    if (cyc >= 0.8f) return;
+    int idx = (int)(cyc * 10.0f) & 7;
+    int fi = spr_named(&S_COLLECT, SHINY_NAMES[idx]);
+    if (fi < 0) return;
+    collect_draw_idx(fi, sx, sy, sc, 0.56f);
+}
+
 static void hud_silk_update(float dt) {
     if (g_silkPrevHud < 0) {
         g_silkPrevHud = P.silk;
@@ -3793,24 +3812,25 @@ static void draw_top(void) {
         }
     }
     for (int i = 0; i < g_nEnemies; i++) draw_enemy(&g_enemies[i], cx, cy);
-    // Draw uncollected ability/crest pickups & world collectibles (authentic baked sprite shines through subtle glow!)
+    // Draw uncollected ability/crest pickups & world collectibles dynamically (vanish immediately when collected!)
     for (int i = 0; i < R.npickups; i++) {
         if (R.pickups[i].collected) continue;
         const char *pk = R.pickups[i].kind;
         bool isAbility = (!strncmp(pk, "has", 3) || !strncmp(pk, "skill_", 6));
         bool isBerry = !strcmp(pk, "moss_berry");
         float px = (R.pickups[i].x - cx) * PPU + TOP_W / 2.0f;
-        float py = (cy - R.pickups[i].y - (isAbility ? 1.0f : 0.35f)) * PPU + TOP_H / 2.0f + sinf(g_uiClock * 3.5f + i) * (isAbility ? 3.0f : 1.5f);
-        float pulse = 0.52f + 0.10f * sinf(g_uiClock * 5.0f + i);
+        float py = (cy - R.pickups[i].y) * PPU + TOP_H / 2.0f + sinf(g_uiClock * 3.5f + i) * (isAbility ? 2.5f : 1.2f);
+        if (px < -32 || px > TOP_W + 32 || py < -32 || py > TOP_H + 32) continue;
         if (isAbility) {
-            draw_glow(px, py, 0.54f, pulse + 0.06f, 255, 250, 232, 165);
             hud_silk_draw("bind_orb_5", px, py, 0.52f + 0.05f * sinf(g_uiClock * 5.0f));
-        } else if (isBerry) {
-            draw_glow(px, py, 0.44f, pulse, 155, 245, 115, 125);
+            draw_shiny_fx(px, py, i * 0.50f, 1.0f);
         } else {
-            draw_glow(px, py, 0.38f, pulse, 255, 236, 175, 115);
+            int cfi = spr_named(&S_COLLECT, pk);
+            if (cfi < 0) cfi = spr_named(&S_COLLECT, "relic");
+            if (cfi >= 0) collect_draw_idx(cfi, px, py, isBerry ? 0.85f : 0.80f, 0.54f);
+            draw_shiny_fx(px, py - 2.0f, i * 0.73f, 0.75f);
         }
-        if (fabsf(P.x - R.pickups[i].x) < 2.8f && fabsf(P.y - R.pickups[i].y) < 3.0f && !D.open) {
+        if (fabsf(P.x - R.pickups[i].x) < 2.2f && fabsf(P.y - R.pickups[i].y) < 2.4f && !D.open) {
             const char *ph =
                 isBerry ? ((g_lang == LANG_ZH) ? "Y 砍落 / ↑ 拾取苔莓" : (g_lang == LANG_ES ? "Y/↑ Baya de musgo" : "Y/↑ Mossberry"))
                 : !strcmp(pk, "spool_fragment") ? ((g_lang == LANG_ZH) ? "↑ 拾取线轴碎片" : (g_lang == LANG_ES ? "↑ Fragmento de carrete" : "↑ Spool Fragment"))
@@ -3833,12 +3853,7 @@ static void draw_top(void) {
         float mx = (m->x - cx) * PPU + TOP_W / 2.0f;
         float my = (cy - m->y - 0.5f) * PPU + TOP_H / 2.0f;
         if (mx < -30 || mx > TOP_W + 30 || my < -30 || my > TOP_H + 30) continue;
-        float pulse = 0.44f + 0.08f * sinf(g_uiClock * 4.0f + i);
-        if (m->kind == 0) draw_glow(mx, my, 0.46f, pulse, 255, 215, 110, 120);
-        else if (m->kind == 1) draw_glow(mx, my, 0.36f, pulse, 220, 235, 255, 100);
-        else if (m->kind == 2) draw_glow(mx, my, 0.44f, pulse, 255, 225, 130, 110);
-        else if (m->kind == 3) draw_glow(mx, my, 0.48f, pulse, 240, 245, 200, 100);
-        else if (m->kind == 4) draw_glow(mx, my, 0.48f, pulse, 255, 245, 175, 135);
+        draw_shiny_fx(mx, my, i * 0.91f, 0.80f);
         if (fabsf(P.x - m->x) < 2.8f && fabsf(P.y - m->y) < 3.0f && !D.open && !g_shopOpen && !g_bellwayOpen) {
             const char *mh =
                 (m->kind == 0) ? ((g_lang == LANG_ZH) ? "Y 砍开宝箱" : (g_lang == LANG_ES ? "Y Abrir cofre" : "Y Open Chest"))
@@ -4763,6 +4778,7 @@ int main(void) {
     spr_load(&S_BARRIER, "romfs:/gfx/ss_barrier.spr");
     spr_load(&S_COCOON, "romfs:/gfx/ss_cocoon.spr");
     spr_load(&S_EXTRA, "romfs:/gfx/ss_extra_ui.spr");
+    spr_load(&S_COLLECT, "romfs:/gfx/ss_collectables.spr");
     bool okRoom = room_load(&R, "tut_01");
     bool okHornet = spr_load(&S_HORNET, "romfs:/gfx/knight.spr");
     if (!okRoom || !okHornet) {
@@ -5048,7 +5064,7 @@ int main(void) {
                     if (down & KEY_DUP) {
                         bool acted = false;
                         for (int i = 0; i < R.npickups; i++) {
-                            if (!R.pickups[i].collected && fabsf(P.x - R.pickups[i].x) < 2.8f && fabsf(P.y - R.pickups[i].y) < 3.0f) {
+                            if (!R.pickups[i].collected && fabsf(P.x - R.pickups[i].x) < 2.2f && fabsf(P.y - R.pickups[i].y) < 2.4f) {
                                 R.pickups[i].collected = true;
                                 pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
                                 unlock_pickup_kind(R.pickups[i].kind);

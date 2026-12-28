@@ -335,6 +335,55 @@ def main():
             break
     write_both("ss_barrier.spr", bar_items, maxsize=256)
 
+    # 8. ss_collectables.spr (official collectible icons + shiny_0..7 glint frames)
+    inv_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/inventory.spriteatlas.bundle")
+    col_items = []
+    collect_map = [
+        ("moss_berry",     ("I_moss_berry", "I_moss_berry_tiny"), 24),
+        ("rosary_bundle",  ("I_rosary_necklace_0002_1_frayed", "I_rosary_icon_clean"), 26),
+        ("shard_bundle",   ("I_shell_shard_icon_large", "Shell_shard_icon"), 24),
+        ("memory_locket",  ("Hornet_icon_0005_R_saint_locket",), 26),
+        ("relic",          ("Hornet_icon_0006_R_psalm_spool",), 26),
+        ("simple_key",     ("I_slab_key", "I_key_whiteward"), 26),
+        ("craftmetal",     ("Hornet_Tool_Metal",), 26),
+        ("mask_shard",     ("Inv_0030_inv_health_backboard_mask_1",), 26),
+        ("spool_fragment", ("Hornet_Spool_Upgrade_Shop_Icon_full",), 26),
+        ("needle_upgrade", ("oil_phial", "Hornet_Tool_Metal"), 26),
+        ("ability",        ("Hornet_Spool_Upgrade_Shop_Icon_full",), 26),
+    ]
+    for dst, candidates, md in collect_map:
+        found = False
+        for src in candidates:
+            if src in inv_sps:
+                col_items.append((dst, fit_max(inv_sps[src], md)))
+                found = True
+                break
+        if not found:
+            print(f"  MISS collectable sprite: {dst} ({candidates})")
+
+    shiny_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/shiny_item_anims.spriteatlas.bundle")
+    shiny_keys = [
+        "ground_plink_smaller0000",
+        "ground_plink_smaller0002",
+        "ground_plink_smaller0005",
+        "ground_plink_smaller0007",
+        "ground_plink_smaller0009",
+        "ground_plink_smaller0011",
+        "ground_plink_smaller0013",
+        "ground_plink_smaller0015",
+    ]
+    for idx, sk in enumerate(shiny_keys):
+        if sk in shiny_sps:
+            im = shiny_sps[sk].convert("RGBA")
+            w, h = im.size
+            if max(w, h) > 32:
+                sc = 32.0 / max(w, h)
+                im = im.resize((max(1, int(round(w * sc))), max(1, int(round(h * sc)))), Image.LANCZOS)
+            col_items.append((f"shiny_{idx}", im))
+        else:
+            print(f"  MISS shiny sprite: {sk}")
+    write_both("ss_collectables.spr", col_items, maxsize=256)
+
 
 if __name__ == "__main__":
     main()
