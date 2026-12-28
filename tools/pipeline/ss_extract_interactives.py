@@ -78,7 +78,8 @@ def process_scene(args):
             seen.add(tid)
             g = trs[tid][5]
             if g in gos and not gos[g][2]:
-                return False
+                if gos[g][0] != "Normal World":
+                    return False
             tid = trs[tid][4]
         return True
 
@@ -115,8 +116,8 @@ def process_scene(args):
                 cy = wy + oy * sy
                 x0, x1 = cx - bw * 0.5, cx + bw * 0.5
                 y0, y1 = cy - bh * 0.5, cy + bh * 0.5
-                # Keep horizontal platforms inside room bounds (width >= 1.2, thickness <= 3.2)
-                if bw >= 1.2 and bh >= 0.15 and bh <= 3.2 and x1 > 0.5 and x0 < rw - 0.5 and y1 > 1.0 and y1 < rh - 0.5:
+                # Keep horizontal platforms inside room bounds (width >= 0.8, thickness <= 3.2)
+                if bw >= 0.8 and bh >= 0.15 and bh <= 3.2 and x1 > 0.5 and x0 < rw - 0.5 and y1 > 1.0 and y1 < rh - 0.5:
                     plats.append((round(x0, 2), round(x1, 2), round(y1, 2)))
         except Exception:
             pass
@@ -201,22 +202,20 @@ def main():
     all_spools.sort()
     all_shops.sort()
 
-    # Ensure tut_01 also has an accessible silk cocoon/spool near the middle-right so players immediately see silk gain
-    if not any(s[0] == "tut_01" for s in all_spools):
-        all_spools.insert(0, ("tut_01", 49.0, 5.2))
-        all_spools.insert(1, ("tut_01", 62.0, 12.2))
+    for out_dir in (ROOMS_DIR, os.path.join(WORK_DIR, "romfs_hd", "rooms")):
+        if not os.path.isdir(out_dir):
+            continue
+        with open(os.path.join(out_dir, "platforms.txt"), "w") as f:
+            for sname, x0, x1, yt in all_plats:
+                f.write(f"{sname} {x0:.2f} {x1:.2f} {yt:.2f}\n")
 
-    with open(os.path.join(ROOMS_DIR, "platforms.txt"), "w") as f:
-        for sname, x0, x1, yt in all_plats:
-            f.write(f"{sname} {x0:.2f} {x1:.2f} {yt:.2f}\n")
+        with open(os.path.join(out_dir, "ladders.txt"), "w") as f:
+            for sname, wx, y0, y1 in all_ladders:
+                f.write(f"{sname} {wx:.2f} {y0:.2f} {y1:.2f}\n")
 
-    with open(os.path.join(ROOMS_DIR, "ladders.txt"), "w") as f:
-        for sname, wx, y0, y1 in all_ladders:
-            f.write(f"{sname} {wx:.2f} {y0:.2f} {y1:.2f}\n")
-
-    with open(os.path.join(ROOMS_DIR, "silk_spools.txt"), "w") as f:
-        for sname, wx, wy in all_spools:
-            f.write(f"{sname} {wx:.2f} {wy:.2f}\n")
+        with open(os.path.join(out_dir, "silk_spools.txt"), "w") as f:
+            for sname, wx, wy in all_spools:
+                f.write(f"{sname} {wx:.2f} {wy:.2f}\n")
 
     p_rooms = len(set(x[0] for x in all_plats))
     l_rooms = len(set(x[0] for x in all_ladders))

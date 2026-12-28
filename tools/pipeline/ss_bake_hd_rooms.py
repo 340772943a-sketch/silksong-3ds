@@ -63,7 +63,7 @@ def bake_one_room_hd(scene_id, cache):
             go_active[o.path_id] = bool(d.get("m_IsActive", 1))
             go_name[o.path_id] = d.get("m_Name", "")
 
-    FORCE_ACTIVE_CONTAINERS = {"End Scenery", "Hive Scenery", "Deepnest Scenery", "Entry Scenery", "Ascent Set", "Initial"}
+    FORCE_ACTIVE_CONTAINERS = {"End Scenery", "Hive Scenery", "Deepnest Scenery", "Entry Scenery", "Ascent Set", "Initial", "Normal World"}
     active_cache = {}
     def is_go_active(go_id):
         if go_id in active_cache: return active_cache[go_id]
