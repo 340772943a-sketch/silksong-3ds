@@ -297,6 +297,45 @@ static float g_saveIconT = 0.0f;     // Official auto-save checkpoint indicator 
 static float g_upgPopT = 0.0f;       // Official Spool / Mask / Ability upgrade popup timer
 static int   g_upgPopKind = 0;       // 1=spool, 2=mask, 3=skill, 4=crest/ability
 static char  g_upgPopTitle[160] = "";
+static float g_colMsgT = 0.0f;       // Official CollectableUIMsg bottom-left card timer
+static char  g_colMsgIcon[32] = "";
+static char  g_colMsgTitle[80] = "";
+static char  g_colMsgSub[80] = "";
+static int   g_pickupIdx = -1;       // Hornet 3-phase Collect Normal/Stand animation state
+static int   g_pickupPhase = 0;
+static float g_pickupT = 0.0f;
+static int   g_pickupAnim = 0;       // 0=Collect Normal 1/2/3, 1=Collect Stand 1/2/3
+typedef struct { bool active; float x, y, t, dur, maxSc; } WaveFX;
+typedef struct { bool active; float x, y, vx, vy, t; } FlyingFlea;
+#define MAX_WAVES 8
+#define MAX_FLEAS_FLY 4
+static WaveFX g_waves[MAX_WAVES];
+static FlyingFlea g_flyFleas[MAX_FLEAS_FLY];
+
+static void show_col_msg(const char *icon, const char *title, const char *sub) {
+    snprintf(g_colMsgIcon, sizeof g_colMsgIcon, "%s", icon ? icon : "relic");
+    snprintf(g_colMsgTitle, sizeof g_colMsgTitle, "%s", title ? title : "");
+    snprintf(g_colMsgSub, sizeof g_colMsgSub, "%s", sub ? sub : "");
+    g_colMsgT = 3.2f;
+}
+
+static void spawn_wave_fx(float x, float y, float maxSc) {
+    for (int i = 0; i < MAX_WAVES; i++) {
+        if (!g_waves[i].active) {
+            g_waves[i] = (WaveFX){ true, x, y, 0.0f, 0.42f, maxSc };
+            return;
+        }
+    }
+}
+
+static void spawn_flea_fly(float x, float y) {
+    for (int i = 0; i < MAX_FLEAS_FLY; i++) {
+        if (!g_flyFleas[i].active) {
+            g_flyFleas[i] = (FlyingFlea){ true, x, y, 6.5f, 10.5f, 0.0f };
+            return;
+        }
+    }
+}
 static float g_actCardT = 0.0f;      // Official Act I / II / III chapter title card timer
 static char  g_actCardNum[32] = "";
 static char  g_actCardSub[64] = "";
@@ -456,7 +495,7 @@ static u8  g_tileDecBuf[256 * 256 * 4];
 typedef struct { float x0, y0, x1, y1; } WaterBox;
 typedef struct { float x, y; } BenchPos;
 typedef struct { float x, y; bool cut; } GrassProp;
-typedef struct { float x, y; char kind[32]; bool collected; } Pickup;
+typedef struct { float x, y; char kind[32]; int animType; bool collected; } Pickup;
 typedef struct { float x0, x1, y; } OneWayPlat;
 typedef struct { float x, y0, y1; } LadderBox;
 typedef struct { float x, y; bool broken; } SilkSpool;
@@ -733,11 +772,14 @@ static bool room_load(Room *r, const char *id) {
     }
     FILE *pf = fopen("romfs:/rooms/pickups.txt", "rb");
     if (pf) {
-        char rn[40], pk[32]; float px, py;
-        while (r->npickups < MAX_PICKUPS && fscanf(pf, "%39s %31s %f %f", rn, pk, &px, &py) == 4) {
-            if (!strcmp(rn, id)) {
+        char line[128], rn[40], pk[32]; float px, py; int anim = 0;
+        while (r->npickups < MAX_PICKUPS && fgets(line, sizeof line, pf)) {
+            anim = 0;
+            int nf = sscanf(line, "%39s %31s %f %f %d", rn, pk, &px, &py, &anim);
+            if (nf >= 4 && !strcmp(rn, id)) {
                 Pickup *u = &r->pickups[r->npickups++];
-                u->x = px; u->y = py; u->collected = pickup_was_collected(id, pk, px, py);
+                u->x = px; u->y = py; u->animType = (anim == 1) ? 1 : 0;
+                u->collected = pickup_was_collected(id, pk, px, py);
                 snprintf(u->kind, sizeof u->kind, "%s", pk);
             }
         }
@@ -1022,12 +1064,13 @@ typedef struct {
 
 typedef struct {
     bool active;
-    int kind; // 0 = rosary bead, 1..3 = boss_chunk_0..2
+    int kind; // 0 = rosary bead, 1..3 = boss_chunk_0..2, 4 = shell shard, 5 = moss_berry
+    int val;
     float x, y, vx, vy, life;
 } Drop;
 
 #define MAX_ENEMIES 128
-#define MAX_DROPS   32
+#define MAX_DROPS   48
 #define MAX_PARTS   96
 #define MAX_PROJ    16
 static Enemy g_enemies[MAX_ENEMIES];
@@ -1200,13 +1243,17 @@ static void draw_room_filter(void) {
     C2D_DrawRectangle(TOP_W - 20, 0, 0.66f, 20, TOP_H, vigClr, vigDark, vigClr, vigDark);
 }
 
-static void spawn_drop(int kind, float x, float y, float vx, float vy) {
+static void spawn_drop_val(int kind, float x, float y, float vx, float vy, int val) {
     for (int i = 0; i < MAX_DROPS; i++) {
         if (!g_drops[i].active) {
-            g_drops[i] = (Drop){ true, kind, x, y, vx, vy, kind == 0 ? 12.0f : 6.0f };
+            g_drops[i] = (Drop){ true, kind, val > 0 ? val : 1, x, y, vx, vy, (kind == 0 || kind == 4 || kind == 5) ? 14.0f : 6.0f };
             return;
         }
     }
+}
+
+static void spawn_drop(int kind, float x, float y, float vx, float vy) {
+    spawn_drop_val(kind, x, y, vx, vy, 1);
 }
 
 static int classify_boss_type(const char *room, const char *name) {
@@ -1241,6 +1288,9 @@ static void spawn_enemies_for_room(const char *id) {
     g_nEnemies = 0;
     memset(g_enemies, 0, sizeof g_enemies);
     memset(g_drops, 0, sizeof g_drops);
+    memset(g_waves, 0, sizeof g_waves);
+    memset(g_flyFleas, 0, sizeof g_flyFleas);
+    g_pickupIdx = -1; g_pickupPhase = 0; g_pickupT = 0.0f;
     memset(g_parts, 0, sizeof g_parts);
     memset(g_proj, 0, sizeof g_proj);
 
@@ -2071,20 +2121,50 @@ static void update_drops(float dt) {
                 d->vx *= 0.65f;
             } else d->vy = 0;
         }
-        // Magnetic rosary pickup
-        if (d->kind == 0 && !P.dying) {
+        // Magnetic pickup for rosary (0), shell shard (4), and dropped moss_berry (5)
+        if ((d->kind == 0 || d->kind == 4 || d->kind == 5) && !P.dying) {
             float dx = P.x - d->x, dy = (P.y + 0.9f) - d->y;
             float dist = sqrtf(dx * dx + dy * dy);
-            if (dist < 1.3f) {
+            float maxLife = 14.0f;
+            if (dist < 1.3f && d->life < maxLife - 0.18f) {
                 d->active = false;
-                P.rosaries++;
-                g_currencyT = 4.0f;
-                ss_audio_sfx("land");
-            } else if (dist < 4.5f && d->life < 11.6f) {
+                if (d->kind == 0) {
+                    P.rosaries += d->val;
+                    g_currencyT = 4.0f;
+                    ss_audio_sfx("land");
+                } else if (d->kind == 4) {
+                    P.shards += d->val;
+                    g_currencyT = 4.0f;
+                    ss_audio_sfx("land");
+                } else if (d->kind == 5) {
+                    pickup_mark_collected(R.id, "moss_berry", d->x, d->y);
+                    unlock_pickup_kind("moss_berry");
+                    spawn_wave_fx(P.x, P.y + 0.9f, 1.4f);
+                    ss_audio_sfx("bind");
+                    burst_parts(d->x, d->y, 16, 6.0f, 0.45f, 2.8f, 6.0f, 145, 235, 110);
+#ifdef __HOST__
+                    HMET.pickupsCollected++;
+#endif
+                }
+            } else if (dist < 4.5f && d->life < maxLife - 0.35f) {
                 d->vx += (dx / dist) * 35.0f * dt;
                 d->vy += (dy / dist) * 35.0f * dt;
             }
         }
+    }
+    for (int i = 0; i < MAX_WAVES; i++) {
+        if (!g_waves[i].active) continue;
+        g_waves[i].t += dt;
+        if (g_waves[i].t >= g_waves[i].dur) g_waves[i].active = false;
+    }
+    for (int i = 0; i < MAX_FLEAS_FLY; i++) {
+        FlyingFlea *ff = &g_flyFleas[i];
+        if (!ff->active) continue;
+        ff->t += dt;
+        ff->x += ff->vx * dt;
+        ff->y += ff->vy * dt;
+        ff->vy += 1.5f * dt;
+        if (ff->t > 2.2f) ff->active = false;
     }
 }
 
@@ -2157,6 +2237,14 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
             int ndrop = e->geoDrop > 0 ? (e->geoDrop > 8 ? 8 : e->geoDrop) : 0;
             for (int r = 0; r < ndrop; r++)
                 spawn_drop(0, e->x, e->y, (r - ndrop * 0.5f) * 2.2f, 6.0f + (r & 1) * 2.5f);
+            // Authentic Aspid Collector mossberry drop in bone_01b / bone_05b / bonegrave / bonetown!
+            if (e->kind == EK_FLY &&
+                (!strcmp(R.id, "bone_01b") || !strcmp(R.id, "bone_05b") || !strcmp(R.id, "bonegrave") || !strcmp(R.id, "bonetown")) &&
+                !pickup_was_collected(R.id, "enemy_moss_berry", 0, 0)) {
+                pickup_mark_collected(R.id, "enemy_moss_berry", 0, 0);
+                spawn_drop_val(5, e->x, e->y + 0.4f, 0.0f, 8.5f, 1);
+                burst_parts(e->x, e->y + 0.3f, 14, 5.5f, 0.45f, 2.6f, 6.0f, 145, 235, 110);
+            }
         }
     }
 }
@@ -2858,6 +2946,47 @@ static void update_enemies(float dt) {
 }
 
 static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool dashPressed, bool slashPressed, bool slashHeld, bool skillPressed, bool abilityPressed, bool upHeld, bool downHeld) {
+    // Official 3-phase Hornet pickup animation (Collect Normal 1/2/3 or Collect Stand 1/2/3)
+    if (g_pickupIdx >= 0) {
+        if (P.dying || P.invulnT > 1.15f) {
+            g_pickupIdx = -1; g_pickupPhase = 0; g_pickupT = 0.0f;
+            play_anim("Idle", true);
+        } else {
+            P.vx = 0;
+            if (!P.onGround) {
+                P.vy -= SS_GRAVITY * FIXED_DT;
+                float ny = P.y + P.vy * FIXED_DT;
+                if (room_solid(&R, (int)floorf(P.x), (int)floorf(ny))) { P.vy = 0; P.onGround = true; }
+                else P.y = ny;
+            } else {
+                P.vy = 0;
+            }
+            g_pickupT -= FIXED_DT;
+            if (g_pickupPhase == 1 && g_pickupT <= 0.0f) {
+                int pi = g_pickupIdx;
+                if (pi >= 0 && pi < R.npickups && !R.pickups[pi].collected) {
+                    R.pickups[pi].collected = true;
+                    pickup_mark_collected(R.id, R.pickups[pi].kind, R.pickups[pi].x, R.pickups[pi].y);
+                    unlock_pickup_kind(R.pickups[pi].kind);
+                    spawn_wave_fx(P.x, P.y + (g_pickupAnim ? 1.0f : 0.35f), 1.5f);
+                    ss_audio_sfx("bind");
+                    burst_parts(R.pickups[pi].x, R.pickups[pi].y + 0.5f, 18, 6.0f, 0.50f, 2.8f, -2.0f, 255, 250, 235);
+#ifdef __HOST__
+                    HMET.pickupsCollected++;
+#endif
+                }
+                g_pickupPhase = 2; g_pickupT = 0.42f;
+                play_anim(g_pickupAnim ? "Collect Stand 2" : "Collect Normal 2", false);
+            } else if (g_pickupPhase == 2 && g_pickupT <= 0.0f) {
+                g_pickupPhase = 3; g_pickupT = 0.32f;
+                play_anim(g_pickupAnim ? "Collect Stand 3" : "Collect Normal 3", false);
+            } else if (g_pickupPhase == 3 && g_pickupT <= 0.0f) {
+                g_pickupIdx = -1; g_pickupPhase = 0;
+                play_anim("Idle", true);
+            }
+            return;
+        }
+    }
     float speedMul = CRESTS[g_crest].speedMul;
     float jumpMul = CRESTS[g_crest].jumpMul;
     float dashCdMul = CRESTS[g_crest].dashCdMul;
@@ -3074,9 +3203,17 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                     m->triggered = true;
                     pickup_mark_collected(R.id, mk, m->x, m->y);
                     if (m->kind == 0) {
-                        P.rosaries += 35;
+                        spawn_wave_fx(m->x, m->y + 0.5f, 1.6f);
+                        for (int k = 0; k < 7; k++) {
+                            float vx = (k - 3) * 2.4f + (frand01() - 0.5f) * 1.2f;
+                            spawn_drop_val(0, m->x, m->y + 0.5f, vx, 9.5f + (k & 1) * 3.0f, 5);
+                        }
+                        ss_audio_sfx("bind");
+                        show_col_msg("chest_opened",
+                            (g_lang == LANG_ZH) ? "开启宝箱" : (g_lang == LANG_ES ? "Cofre abierto" : "Chest Opened"),
+                            "+35");
                         snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "开启宝箱！+35 念珠" : (g_lang == LANG_ES ? "¡Cofre abierto! +35 rosarios" : "Chest opened! +35 Rosaries"));
-                        g_shopMsgT = 2.4f;
+                        g_shopMsgT = 2.0f;
                     } else if (m->kind == 1) {
                         int bestB = -1; float bestD = 1e9f;
                         for (int bi = 0; bi < R.nbarriers; bi++) {
@@ -3093,28 +3230,30 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                         g_shopMsgT = 2.2f;
                     } else if (m->kind == 4) {
                         g_fleasRescued++;
-                        P.rosaries += 25;
+                        spawn_flea_fly(m->x, m->y + 0.4f);
+                        spawn_wave_fx(m->x, m->y + 0.4f, 1.4f);
+                        for (int k = 0; k < 5; k++)
+                            spawn_drop_val(0, m->x, m->y + 0.4f, (k - 2) * 2.8f, 8.5f + (k & 1) * 2.5f, 5);
                         ss_audio_sfx("bind");
-                        snprintf(g_shopMsg, sizeof g_shopMsg, "%s (%d)", (g_lang == LANG_ZH) ? "解救了迷路跳蚤！" : (g_lang == LANG_ES ? "¡Pulga rescatada!" : "Lost Flea rescued!"), g_fleasRescued);
-                        g_shopMsgT = 2.6f;
+                        char fsub[48]; snprintf(fsub, sizeof fsub, "%d · +25", g_fleasRescued);
+                        show_col_msg("flea_0",
+                            (g_lang == LANG_ZH) ? "解救了迷路跳蚤" : (g_lang == LANG_ES ? "Pulga rescatada" : "Lost Flea Rescued"),
+                            fsub);
                     }
                 }
                 break;
             }
         }
-        // Knock down & collect nearby moss_berry with needle slash (any direction or close body sweep)!
+        // Knock down hanging moss_berry with needle slash -> spawns physical bouncing DROP_MOSSBERRY!
         for (int i = 0; i < R.npickups; i++) {
             if (!R.pickups[i].collected && !strcmp(R.pickups[i].kind, "moss_berry") &&
                 ((fabsf(R.pickups[i].x - sx) < 2.8f && fabsf(R.pickups[i].y - sy) < 3.0f) ||
                  (fabsf(R.pickups[i].x - P.x) < 2.0f && fabsf(R.pickups[i].y - (P.y + 1.0f)) < 2.4f))) {
                 R.pickups[i].collected = true;
                 pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
-                unlock_pickup_kind(R.pickups[i].kind);
-                ss_audio_sfx("bind");
-                burst_parts(R.pickups[i].x, R.pickups[i].y + 0.5f, 16, 6.0f, 0.50f, 2.8f, 6.0f, 145, 235, 110);
-#ifdef __HOST__
-                HMET.pickupsCollected++;
-#endif
+                spawn_drop_val(5, R.pickups[i].x, R.pickups[i].y, (frand01() - 0.5f) * 3.0f, 5.5f, 1);
+                ss_audio_sfx("hit");
+                burst_parts(R.pickups[i].x, R.pickups[i].y + 0.2f, 14, 6.0f, 0.45f, 2.6f, 8.0f, 145, 235, 110);
             }
         }
     }
@@ -3243,8 +3382,8 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                     for (int k = 0; k < 3; k++) spawn_drop(0, pr->x, pr->y + 0.4f, (k - 1) * 3.5f, 7.5f);
                     burst_parts(pr->x, pr->y, 12, 6.5f, 0.36f, 2.6f, 10.0f, 255, 125, 110);
                 } else if (pr->kind == 1) {
-                    /* Shell Shard Fossil */
-                    P.shards += 3; g_currencyT = 2.6f;
+                    /* Shell Shard Fossil — flings bouncing shards & leaves broken base! */
+                    for (int k = 0; k < 3; k++) spawn_drop_val(4, pr->x, pr->y + 0.3f, (k - 1) * 3.2f, 7.8f + (k & 1) * 2.0f, 1);
                     burst_parts(pr->x, pr->y, 12, 6.5f, 0.36f, 2.6f, 12.0f, 225, 232, 245);
                 } else {
                     /* Breakable Pot / Bell Pile / Moss Ball */
@@ -3305,15 +3444,24 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         }
     }
 
-    // Direct jump-touch collect for hanging moss_berry!
+    // Direct jump-touch collect for moss_berry (cuts vine -> spawns drop) & spool/heart fragments!
     for (int i = 0; i < R.npickups; i++) {
-        if (!R.pickups[i].collected && !strcmp(R.pickups[i].kind, "moss_berry") &&
+        if (R.pickups[i].collected) continue;
+        if (!strcmp(R.pickups[i].kind, "moss_berry") &&
             fabsf(P.x - R.pickups[i].x) < 1.3f && fabsf((P.y + 1.0f) - R.pickups[i].y) < 1.5f) {
             R.pickups[i].collected = true;
             pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
+            spawn_drop_val(5, R.pickups[i].x, R.pickups[i].y, 0.0f, 4.5f, 1);
+            ss_audio_sfx("hit");
+            burst_parts(R.pickups[i].x, R.pickups[i].y + 0.2f, 12, 5.5f, 0.42f, 2.5f, 6.0f, 145, 235, 110);
+        } else if ((!strcmp(R.pickups[i].kind, "spool_fragment") || !strcmp(R.pickups[i].kind, "mask_shard")) &&
+            fabsf(P.x - R.pickups[i].x) < 1.35f && fabsf((P.y + 1.0f) - R.pickups[i].y) < 1.6f) {
+            R.pickups[i].collected = true;
+            pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
             unlock_pickup_kind(R.pickups[i].kind);
+            spawn_wave_fx(R.pickups[i].x, R.pickups[i].y, 1.8f);
             ss_audio_sfx("bind");
-            burst_parts(R.pickups[i].x, R.pickups[i].y + 0.5f, 16, 6.0f, 0.50f, 2.8f, 6.0f, 145, 235, 110);
+            burst_parts(R.pickups[i].x, R.pickups[i].y + 0.3f, 20, 7.0f, 0.52f, 2.8f, -2.0f, 255, 250, 235);
 #ifdef __HOST__
             HMET.pickupsCollected++;
 #endif
@@ -3780,12 +3928,52 @@ static void draw_drops(float cx, float cy) {
         float sx = (d->x - cx) * PPU + TOP_W / 2.0f;
         float sy = (cy - d->y) * PPU + TOP_H / 2.0f;
         if (d->kind == 0) {
-            ui_draw_sc("inv_rosary", sx, sy, 0.55f);
+            int fi = spr_named(&S_COLLECT, "world_rosary");
+            if (fi >= 0) collect_draw_idx(fi, sx, sy, 0.85f, 0.55f);
+            else ui_draw_sc("inv_rosary", sx, sy, 0.55f);
+        } else if (d->kind == 4) {
+            int fi = spr_named(&S_COLLECT, "world_shard");
+            if (fi >= 0) collect_draw_idx(fi, sx, sy, 0.90f, 0.55f);
+            else ui_draw_sc("inv_shard", sx, sy, 0.55f);
+        } else if (d->kind == 5) {
+            int fi = spr_named(&S_COLLECT, "moss_berry");
+            if (fi >= 0) collect_draw_idx(fi, sx, sy, 0.85f, 0.56f);
+            draw_shiny_fx(sx, sy - 2.0f, i * 0.6f, 0.72f);
         } else {
             char cn[24];
             snprintf(cn, sizeof cn, "boss_chunk_%d", d->kind - 1);
             int fi = spr_named(&S_ENEMY, cn);
             if (fi >= 0) spr_draw(&S_ENEMY, fi, sx, sy, (i & 1) != 0);
+        }
+    }
+    // Expanding WhiteWave_01 pickup burst rings
+    int fw = spr_named(&S_COLLECT, "white_wave");
+    if (fw >= 0) {
+        const Frame *wf = &S_COLLECT.frames[fw];
+        for (int i = 0; i < MAX_WAVES; i++) {
+            WaveFX *w = &g_waves[i];
+            if (!w->active) continue;
+            float p = w->t / w->dur;
+            float sc = 0.25f + p * w->maxSc;
+            float wx = (w->x - cx) * PPU + TOP_W / 2.0f;
+            float wy = (cy - w->y) * PPU + TOP_H / 2.0f;
+            u8 al = (u8)((1.0f - p) * 210.0f);
+            C2D_ImageTint tint;
+            C2D_PlainImageTint(&tint, C2D_Color32(255, 252, 240, al), 0.0f);
+            tint.corners[0].blend = tint.corners[1].blend = tint.corners[2].blend = tint.corners[3].blend = (1.0f - p);
+            C2D_DrawImageAt(wf->img, floorf(wx + wf->ox * sc), floorf(wy + wf->oy * sc), 0.58f, &tint, sc, sc);
+        }
+    }
+    // Rescued Lost Flea fly-away animation
+    for (int i = 0; i < MAX_FLEAS_FLY; i++) {
+        FlyingFlea *ff = &g_flyFleas[i];
+        if (!ff->active) continue;
+        static const char *const FFLY[3] = { "flea_fly0", "flea_fly1", "flea_fly2" };
+        int fi = spr_named(&S_COLLECT, FFLY[((int)(ff->t * 10.0f)) % 3]);
+        if (fi >= 0) {
+            float fx = (ff->x - cx) * PPU + TOP_W / 2.0f;
+            float fy = (cy - ff->y) * PPU + TOP_H / 2.0f;
+            collect_draw_idx(fi, fx, fy, 0.90f, 0.58f);
         }
     }
 }
@@ -3835,17 +4023,32 @@ static void draw_top(void) {
         const char *pk = R.pickups[i].kind;
         bool isAbility = (!strncmp(pk, "has", 3) || !strncmp(pk, "skill_", 6));
         bool isBerry = !strcmp(pk, "moss_berry");
+        bool isSpool = !strcmp(pk, "spool_fragment");
+        bool isHeart = !strcmp(pk, "mask_shard");
         float px = (R.pickups[i].x - cx) * PPU + TOP_W / 2.0f;
-        float py = (cy - R.pickups[i].y) * PPU + TOP_H / 2.0f + sinf(g_uiClock * 3.5f + i) * (isAbility ? 2.5f : 1.2f);
+        float py = (cy - R.pickups[i].y) * PPU + TOP_H / 2.0f + sinf(g_uiClock * 3.5f + i) * ((isAbility || isSpool || isHeart) ? 2.5f : 1.0f);
         if (px < -32 || px > TOP_W + 32 || py < -32 || py > TOP_H + 32) continue;
+        int fww = spr_named(&S_COLLECT, "white_wave");
         if (isAbility) {
+            if (fww >= 0) collect_draw_idx(fww, px, py, 0.45f + 0.12f * sinf(g_uiClock * 3.0f + i), 0.52f);
             hud_silk_draw("bind_orb_5", px, py, 0.52f + 0.05f * sinf(g_uiClock * 5.0f));
             draw_shiny_fx(px, py, i * 0.50f, 1.0f);
         } else if (isBerry) {
             int cfi = spr_named(&S_COLLECT, "moss_berry");
             if (cfi >= 0) collect_draw_idx(cfi, px, py, 0.90f, 0.54f);
             draw_shiny_fx(px, py - 2.0f, i * 0.73f, 0.70f);
+        } else if (isSpool) {
+            if (fww >= 0) collect_draw_idx(fww, px, py, 0.48f + 0.10f * sinf(g_uiClock * 3.5f + i), 0.52f);
+            int cfi = spr_named(&S_COLLECT, "world_spool");
+            if (cfi >= 0) collect_draw_idx(cfi, px, py, 0.90f, 0.54f);
+            draw_shiny_fx(px, py, i * 0.65f, 0.85f);
+        } else if (isHeart) {
+            if (fww >= 0) collect_draw_idx(fww, px, py, 0.46f + 0.10f * sinf(g_uiClock * 3.5f + i), 0.52f);
+            int cfi = spr_named(&S_COLLECT, "world_heart");
+            if (cfi >= 0) collect_draw_idx(cfi, px, py, 0.90f, 0.54f);
+            draw_shiny_fx(px, py, i * 0.65f, 0.85f);
         } else {
+            if (fww >= 0) collect_draw_idx(fww, px, py, 0.36f + 0.08f * sinf(g_uiClock * 3.2f + i), 0.52f);
             int cfi = spr_named(&S_COLLECT, "shiny_idle");
             if (cfi >= 0) collect_draw_idx(cfi, px, py, 0.75f + 0.08f * sinf(g_uiClock * 4.0f + i), 0.54f);
             draw_shiny_fx(px, py, i * 0.73f, 0.90f);
@@ -3866,22 +4069,35 @@ static void draw_top(void) {
             zh_draw_centered(ph, px, py - 24.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
         }
     }
-    // Draw interactive Mechanisms (Chest, Lever, Toll Machine, Wishboard, Lost Flea Cage)
+    // Draw interactive Mechanisms (Chest closed/opened, Lever, Toll Machine, Wishboard, Lost Flea)
     for (int i = 0; i < R.nmechs; i++) {
         MechObj *m = &R.mechs[i];
-        if (m->triggered && m->kind != 3) continue;
+        if (m->triggered && m->kind != 3 && m->kind != 0) continue;
         float mx = (m->x - cx) * PPU + TOP_W / 2.0f;
-        float my = (cy - m->y - 0.5f) * PPU + TOP_H / 2.0f;
-        if (mx < -30 || mx > TOP_W + 30 || my < -30 || my > TOP_H + 30) continue;
-        draw_shiny_fx(mx, my, i * 0.91f, 0.80f);
-        if (fabsf(P.x - m->x) < 2.8f && fabsf(P.y - m->y) < 3.0f && !D.open && !g_shopOpen && !g_bellwayOpen) {
-            const char *mh =
-                (m->kind == 0) ? ((g_lang == LANG_ZH) ? "Y 砍开宝箱" : (g_lang == LANG_ES ? "Y Abrir cofre" : "Y Open Chest"))
-                : (m->kind == 1) ? ((g_lang == LANG_ZH) ? "Y 扳动拉杆" : (g_lang == LANG_ES ? "Y Palanca" : "Y Pull Lever"))
-                : (m->kind == 2) ? ((g_lang == LANG_ZH) ? "↑ 投币机 (30念珠)" : (g_lang == LANG_ES ? "↑ Peaje (30)" : "↑ Toll (30)"))
-                : (m->kind == 3) ? ((g_lang == LANG_ZH) ? "↑ 许愿板" : (g_lang == LANG_ES ? "↑ Tablón" : "↑ Wishboard"))
-                : ((g_lang == LANG_ZH) ? "Y 解救跳蚤" : (g_lang == LANG_ES ? "Y Rescatar pulga" : "Y Rescue Flea"));
-            zh_draw_centered(mh, mx, my - 24.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
+        float my = (cy - m->y - 0.3f) * PPU + TOP_H / 2.0f;
+        if (mx < -40 || mx > TOP_W + 40 || my < -40 || my > TOP_H + 40) continue;
+        if (m->kind == 0) {
+            int cfi = spr_named(&S_COLLECT, m->triggered ? "chest_opened" : "chest_closed");
+            if (cfi >= 0) collect_draw_idx(cfi, mx, my, 0.90f, 0.51f);
+            if (!m->triggered) draw_shiny_fx(mx, my - 4.0f, i * 0.91f, 0.75f);
+        } else if (m->kind == 4) {
+            float bob = sinf(g_uiClock * 5.0f + i) * 2.0f;
+            int ffi = spr_named(&S_COLLECT, "flea_0");
+            if (ffi >= 0) collect_draw_idx(ffi, mx, my + bob, 0.90f, 0.53f);
+            draw_shiny_fx(mx, my - 3.0f, i * 0.91f, 0.70f);
+        } else {
+            draw_shiny_fx(mx, my, i * 0.91f, 0.80f);
+        }
+        if (!m->triggered || m->kind == 3) {
+            if (fabsf(P.x - m->x) < 2.8f && fabsf(P.y - m->y) < 3.0f && !D.open && !g_shopOpen && !g_bellwayOpen) {
+                const char *mh =
+                    (m->kind == 0) ? ((g_lang == LANG_ZH) ? "Y 砍开宝箱" : (g_lang == LANG_ES ? "Y Abrir cofre" : "Y Open Chest"))
+                    : (m->kind == 1) ? ((g_lang == LANG_ZH) ? "Y 扳动拉杆" : (g_lang == LANG_ES ? "Y Palanca" : "Y Pull Lever"))
+                    : (m->kind == 2) ? ((g_lang == LANG_ZH) ? "↑ 投币机 (30念珠)" : (g_lang == LANG_ES ? "↑ Peaje (30)" : "↑ Toll (30)"))
+                    : (m->kind == 3) ? ((g_lang == LANG_ZH) ? "↑ 许愿板" : (g_lang == LANG_ES ? "↑ Tablón" : "↑ Wishboard"))
+                    : ((g_lang == LANG_ZH) ? "Y 解救跳蚤" : (g_lang == LANG_ES ? "Y Rescatar pulga" : "Y Rescue Flea"));
+                zh_draw_centered(mh, mx, my - 24.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
+            }
         }
     }
     // Draw active Silk Skill projectiles (Silkspear / Pale Nails)
@@ -3894,17 +4110,28 @@ static void draw_top(void) {
     // Draw interactive small room props (Rosary strings, Shell Shard fossils, Breakables, Pogo Bouncers, Lanterns, Lore Tablets)
     for (int i = 0; i < R.nprops; i++) {
         RoomProp *pr = &R.props[i];
-        if (pr->broken) continue;
+        if (pr->broken && pr->kind != 1) continue;
         float sx = (pr->x - cx) * PPU + TOP_W / 2.0f;
         float sy = (cy - pr->y) * PPU + TOP_H / 2.0f;
         if (sx < -32 || sx > TOP_W + 32 || sy < -32 || sy > TOP_H + 32) continue;
         if (pr->kind == 0) {
-            ui_draw_sc("inv_rosary", sx, sy - 6.0f, 0.58f);
-            ui_draw_sc("inv_rosary", sx, sy,        0.64f);
-            ui_draw_sc("inv_rosary", sx, sy + 6.0f, 0.54f);
+            int rf = spr_named(&S_COLLECT, "world_rosary");
+            if (rf >= 0) {
+                collect_draw_idx(rf, sx, sy - 6.0f, 0.85f, 0.51f);
+                collect_draw_idx(rf, sx, sy,        0.92f, 0.51f);
+                collect_draw_idx(rf, sx, sy + 6.0f, 0.80f, 0.51f);
+            } else {
+                ui_draw_sc("inv_rosary", sx, sy - 6.0f, 0.58f);
+                ui_draw_sc("inv_rosary", sx, sy,        0.64f);
+                ui_draw_sc("inv_rosary", sx, sy + 6.0f, 0.54f);
+            }
         } else if (pr->kind == 1) {
-            ui_draw_sc("inv_shard", sx - 3.0f, sy,        0.72f);
-            ui_draw_sc("inv_shard", sx + 4.0f, sy - 3.0f, 0.60f);
+            int ff = spr_named(&S_COLLECT, pr->broken ? "fossil_broken" : "fossil_intact");
+            if (ff >= 0) collect_draw_idx(ff, sx, sy, 0.80f, 0.51f);
+            else if (!pr->broken) {
+                ui_draw_sc("inv_shard", sx - 3.0f, sy,        0.72f);
+                ui_draw_sc("inv_shard", sx + 4.0f, sy - 3.0f, 0.60f);
+            }
         } else if (pr->kind == 2) {
             // Breakable prop artwork is baked in the room layer; add only subtle hit flash when struck
             if (pr->flashT > 0) draw_glow(sx, sy, 0.52f, 0.45f, 255, 245, 210, 140);
@@ -4409,6 +4636,23 @@ static void draw_top(void) {
         extra_draw("map_scarab", TOP_W - 22.0f, TOP_H - 22.0f, sc, 0.91f);
     }
 
+    // Official CollectableUIMsg bottom-left slide-in card (with authentic inventory icon!)
+    if (g_colMsgT > 0.0f && g_colMsgTitle[0]) {
+        float slide = g_colMsgT > 2.95f ? (3.2f - g_colMsgT) / 0.25f : (g_colMsgT < 0.35f ? g_colMsgT / 0.35f : 1.0f);
+        if (slide < 0) slide = 0;
+        if (slide > 1) slide = 1;
+        float bx = -180.0f * (1.0f - slide) + 10.0f;
+        float by = TOP_H - 46.0f;
+        u8 al = (u8)(slide * 255.0f);
+        C2D_DrawRectSolid(bx, by, 0.90f, 178.0f, 36.0f, C2D_Color32(10, 8, 16, (u8)(slide * 218.0f)));
+        C2D_DrawRectSolid(bx, by, 0.91f, 178.0f, 1.5f, C2D_Color32(235, 224, 198, al));
+        int ic = spr_named(&S_COLLECT, g_colMsgIcon);
+        if (ic < 0) ic = spr_named(&S_COLLECT, "relic");
+        if (ic >= 0) collect_draw_idx(ic, bx + 20.0f, by + 18.0f, 0.95f, 0.92f);
+        zh_draw(g_colMsgTitle, bx + 38.0f, by + 5.0f, 0.48f, C2D_Color32(255, 248, 225, al));
+        if (g_colMsgSub[0]) zh_draw(g_colMsgSub, bx + 38.0f, by + 20.0f, 0.38f, C2D_Color32(215, 205, 185, al));
+    }
+
     // Official Upgrade / Ability Acquire Center Banner (Spool / Mask / Skill / Crest)
     if (g_upgPopT > 0.0f && g_upgPopTitle[0]) {
         float a = g_upgPopT > 2.6f ? (3.0f - g_upgPopT) / 0.4f : (g_upgPopT < 0.5f ? g_upgPopT / 0.5f : 1.0f);
@@ -4691,24 +4935,32 @@ static void unlock_pickup_kind(const char *kind) {
     } else if (!strcmp(kind, "moss_berry")) {
         g_mossBerries++;
         P.rosaries += 15;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得苔莓！(+15 念珠)" : (g_lang == LANG_ES ? "¡Baya de musgo! (+15 rosarios)" : "Mossberry collected! (+15 Rosaries)"));
+        char sub[32]; snprintf(sub, sizeof sub, "%d · +15", g_mossBerries);
+        show_col_msg("icon_moss_berry", (g_lang == LANG_ZH) ? "苔莓" : (g_lang == LANG_ES ? "Baya de musgo" : "Mossberry"), sub);
+        return;
     } else if (!strcmp(kind, "memory_locket")) {
         P.rosaries += 25;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得记忆挂坠！(+25 念珠)" : (g_lang == LANG_ES ? "¡Medallón de memoria! (+25 rosarios)" : "Memory Locket! (+25 Rosaries)"));
+        show_col_msg("memory_locket", (g_lang == LANG_ZH) ? "记忆挂坠" : (g_lang == LANG_ES ? "Medallón de memoria" : "Memory Locket"), "+25");
+        return;
     } else if (!strcmp(kind, "craftmetal")) {
         P.shards += 25;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得工艺金属！(+25 碎片)" : (g_lang == LANG_ES ? "¡Metal artesanal! (+25 fragmentos)" : "Craftmetal! (+25 Shards)"));
+        show_col_msg("craftmetal", (g_lang == LANG_ZH) ? "工艺金属" : (g_lang == LANG_ES ? "Metal artesanal" : "Craftmetal"), "+25");
+        return;
     } else if (!strcmp(kind, "simple_key")) {
-        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得简单钥匙！" : (g_lang == LANG_ES ? "¡Llave simple obtenida!" : "Simple Key obtained!"));
+        show_col_msg("simple_key", (g_lang == LANG_ZH) ? "简单钥匙" : (g_lang == LANG_ES ? "Llave simple" : "Simple Key"), "");
+        return;
     } else if (!strcmp(kind, "rosary_bundle")) {
         P.rosaries += 40;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得念珠串 (+40)" : (g_lang == LANG_ES ? "¡Sarta de rosarios (+40)!" : "Rosary Bundle (+40)"));
+        show_col_msg("rosary_bundle", (g_lang == LANG_ZH) ? "念珠串" : (g_lang == LANG_ES ? "Sarta de rosarios" : "Rosary Bundle"), "+40");
+        return;
     } else if (!strcmp(kind, "shard_bundle")) {
         P.shards += 30;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得兽骨碎片 (+30)" : (g_lang == LANG_ES ? "¡Fragmentos de hueso (+30)!" : "Shard Bundle (+30)"));
+        show_col_msg("shard_bundle", (g_lang == LANG_ZH) ? "兽骨碎片包" : (g_lang == LANG_ES ? "Fragmentos de hueso" : "Shard Bundle"), "+30");
+        return;
     } else if (!strcmp(kind, "relic")) {
         P.rosaries += 60;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得遗物！(+60 念珠)" : (g_lang == LANG_ES ? "¡Reliquia obtenida! (+60 rosarios)" : "Relic obtained! (+60 Rosaries)"));
+        show_col_msg("relic", (g_lang == LANG_ZH) ? "遗物" : (g_lang == LANG_ES ? "Reliquia" : "Relic"), "+60");
+        return;
     } else {
         g_upgPopKind = !strncmp(kind, "skill_", 6) ? 3 : 4;
         g_upgPopT = 3.0f;
@@ -5008,6 +5260,7 @@ int main(void) {
             if (g_bossIntroT > 0) { g_bossIntroT -= dt; if (g_bossIntroT < 0) g_bossIntroT = 0; }
             if (g_saveIconT > 0) { g_saveIconT -= dt; if (g_saveIconT < 0) g_saveIconT = 0; }
             if (g_upgPopT > 0) { g_upgPopT -= dt; if (g_upgPopT < 0) g_upgPopT = 0; }
+            if (g_colMsgT > 0) { g_colMsgT -= dt; if (g_colMsgT < 0) g_colMsgT = 0; }
             if (g_actCardT > 0) { g_actCardT -= dt; if (g_actCardT < 0) g_actCardT = 0; }
             if (g_bellwayOpen) {
                 if (down & KEY_DUP) {
@@ -5085,14 +5338,24 @@ int main(void) {
                         bool acted = false;
                         for (int i = 0; i < R.npickups; i++) {
                             if (!R.pickups[i].collected && fabsf(P.x - R.pickups[i].x) < 2.6f && fabsf((P.y + 1.0f) - R.pickups[i].y) < 2.8f) {
-                                R.pickups[i].collected = true;
-                                pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
-                                unlock_pickup_kind(R.pickups[i].kind);
-                                ss_audio_sfx("bind");
-                                burst_parts(R.pickups[i].x, R.pickups[i].y + 1.0f, 18, 6.0f, 0.50f, 2.8f, -2.0f, 255, 250, 235);
+                                if (!strcmp(R.pickups[i].kind, "spool_fragment") || !strcmp(R.pickups[i].kind, "mask_shard")) {
+                                    R.pickups[i].collected = true;
+                                    pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
+                                    unlock_pickup_kind(R.pickups[i].kind);
+                                    spawn_wave_fx(R.pickups[i].x, R.pickups[i].y, 1.8f);
+                                    ss_audio_sfx("bind");
+                                    burst_parts(R.pickups[i].x, R.pickups[i].y + 0.3f, 20, 7.0f, 0.52f, 2.8f, -2.0f, 255, 250, 235);
 #ifdef __HOST__
-                                HMET.pickupsCollected++;
+                                    HMET.pickupsCollected++;
 #endif
+                                } else if (g_pickupIdx < 0) {
+                                    g_pickupIdx = i;
+                                    g_pickupPhase = 1;
+                                    g_pickupT = 0.55f;
+                                    g_pickupAnim = R.pickups[i].animType;
+                                    P.vx = 0;
+                                    play_anim(g_pickupAnim ? "Collect Stand 1" : "Collect Normal 1", false);
+                                }
                                 acted = true;
                                 break;
                             }

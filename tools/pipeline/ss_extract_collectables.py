@@ -255,10 +255,11 @@ def scan_scene(args):
                 except Exception:
                     pass
             kind = classify_item(item_name, gn)
+            panim = 1 if int(d.get("pickupAnim", 0)) == 1 else 0
             wx, wy = get_col_pos(gid)
             if 0.8 <= wx <= rw - 0.8 and 0.8 <= wy <= rh - 0.8:
                 wx, wy = snap_open(sname, wx, wy, rw, rh)
-                found.append((kind, round(wx, 2), round(wy, 2)))
+                found.append((kind, round(wx, 2), round(wy, 2), panim))
 
     # 2. All moss_berry_fruit / Mossberry Pickup GameObjects
     for gid, (gn, _) in gos.items():
@@ -269,15 +270,15 @@ def scan_scene(args):
             wx, wy = get_col_pos(gid)
             if 0.8 <= wx <= rw - 0.8 and 0.8 <= wy <= rh - 0.8:
                 wx, wy = snap_open(sname, wx, wy, rw, rh)
-                found.append(("moss_berry", round(wx, 2), round(wy, 2)))
+                found.append(("moss_berry", round(wx, 2), round(wy, 2), 0))
 
     # Deduplicate within 2.5 units per room (same kind)
     found.sort()
     dedup = []
-    for kind, x, y in found:
-        if any(dk == kind and abs(dx - x) < 2.5 and abs(dy - y) < 2.5 for dk, dx, dy in dedup):
+    for kind, x, y, panim in found:
+        if any(dk == kind and abs(dx - x) < 2.5 and abs(dy - y) < 2.5 for dk, dx, dy, _ in dedup):
             continue
-        dedup.append((kind, x, y))
+        dedup.append((kind, x, y, panim))
     return sname, dedup
 
 
@@ -295,7 +296,7 @@ def main():
         for line in open(existing_pf):
             p = line.split()
             if len(p) >= 4 and (p[1].startswith("has") or p[1].startswith("skill_")):
-                canonical.append((p[0], p[1], float(p[2]), float(p[3])))
+                canonical.append((p[0], p[1], float(p[2]), float(p[3]), 1))
 
     rooms = []
     for rp in sorted(glob.glob(os.path.join(rooms_ref, "*.room"))):
@@ -312,13 +313,13 @@ def main():
         futs = [ex.submit(scan_scene, r) for r in rooms]
         for f in as_completed(futs):
             sname, items = f.result()
-            for kind, x, y in items:
-                extracted.append((sname, kind, x, y))
+            for kind, x, y, panim in items:
+                extracted.append((sname, kind, x, y, panim))
 
     all_pickups = canonical + extracted
     all_pickups.sort()
 
-    content = "".join(f"{r} {k} {x:.2f} {y:.2f}\n" for r, k, x, y in all_pickups)
+    content = "".join(f"{r} {k} {x:.2f} {y:.2f} {a}\n" for r, k, x, y, a in all_pickups)
     for out_dir in (SD_ROOMS, HD_ROOMS):
         if os.path.isdir(out_dir):
             op = os.path.join(out_dir, "pickups.txt")
@@ -326,14 +327,14 @@ def main():
                 fp.write(content)
             print(f"Wrote {op}: {len(all_pickups)} total pickups ({len(canonical)} canonical + {len(extracted)} world)")
 
-    kc = Counter(k for _, k, _, _ in all_pickups)
-    rc = Counter(r for r, _, _, _ in all_pickups)
+    kc = Counter(k for _, k, _, _, _ in all_pickups)
+    rc = Counter(r for r, _, _, _, _ in all_pickups)
     print("\nCounts by kind:")
     for k, v in sorted(kc.items(), key=lambda x: -x[1]):
         print(f"  {k:18s}: {v}")
     print(f"\nMax pickups in one room: {rc.most_common(5)}")
     for sid in ("tut_01", "tut_01b", "tut_02", "bonetown", "bone_10"):
-        hits = [(k, x, y) for r, k, x, y in all_pickups if r == sid]
+        hits = [(k, x, y, a) for r, k, x, y, a in all_pickups if r == sid]
         print(f"  {sid:10s}: {hits}")
 
 

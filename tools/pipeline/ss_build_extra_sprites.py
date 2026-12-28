@@ -340,37 +340,55 @@ def main():
         print("  MISS barrier sprite: vine_damaged")
     write_both("ss_barrier.spr", bar_items, maxsize=256)
 
-    # 8. ss_collectables.spr (REAL official world sprites: moss_berry_fruit0000 + ground_plink_smaller0010 + shiny_0..7)
+    # 8. ss_collectables.spr — ALL 7 collectible archetypes' authentic world sprites, UI icons, and FX!
     inv_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/inventory.spriteatlas.bundle")
+    shell_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/shell_shard.spriteatlas.bundle")
+    flea_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/flea_travel.spriteatlas.bundle")
     col_items = []
-    if "moss_berry_fruit0000" in core_sps:
-        col_items.append(("moss_berry", fit_max(core_sps["moss_berry_fruit0000"], 32)))
-    elif "I_moss_berry" in inv_sps:
-        col_items.append(("moss_berry", fit_max(inv_sps["I_moss_berry"], 28)))
-        print("  WARN fallback moss_berry -> I_moss_berry")
-    else:
-        print("  MISS collectable sprite: moss_berry")
-    collect_map = [
-        ("rosary_bundle",  ("I_rosary_necklace_0002_1_frayed", "I_rosary_icon_clean"), 26),
-        ("shard_bundle",   ("I_shell_shard_icon_large", "Shell_shard_icon"), 24),
-        ("memory_locket",  ("Hornet_icon_0005_R_saint_locket",), 26),
-        ("relic",          ("Hornet_icon_0006_R_psalm_spool",), 26),
-        ("simple_key",     ("I_slab_key", "I_key_whiteward"), 26),
-        ("craftmetal",     ("Hornet_Tool_Metal",), 26),
-        ("mask_shard",     ("Inv_0030_inv_health_backboard_mask_1",), 26),
-        ("spool_fragment", ("Hornet_Spool_Upgrade_Shop_Icon_full",), 26),
-        ("needle_upgrade", ("oil_phial", "Hornet_Tool_Metal"), 26),
-        ("ability",        ("Hornet_Spool_Upgrade_Shop_Icon_full",), 26),
-    ]
-    for dst, candidates, md in collect_map:
-        found = False
+
+    def add_sprite(dst: str, src_dict: dict, candidates: tuple, max_dim: int) -> None:
         for src in candidates:
-            if src in inv_sps:
-                col_items.append((dst, fit_max(inv_sps[src], md)))
-                found = True
-                break
-        if not found:
-            print(f"  MISS collectable sprite: {dst} ({candidates})")
+            if src in src_dict:
+                col_items.append((dst, fit_max(src_dict[src], max_dim)))
+                return
+        print(f"  MISS collectable sprite: {dst} ({candidates})")
+
+    # Archetype 1: CollectableItemPickup UI icons (for CollectableUIMsg popup) + WhiteWave burst
+    add_sprite("white_wave",     core_sps, ("WhiteWave_01",), 48)
+    add_sprite("icon_moss_berry", inv_sps, ("I_moss_berry", "I_moss_berry_tiny"), 26)
+    add_sprite("rosary_bundle",  inv_sps,  ("I_rosary_necklace_0002_1_frayed", "I_rosary_icon_clean"), 26)
+    add_sprite("shard_bundle",   inv_sps,  ("I_shell_shard_icon_large", "Shell_shard_icon"), 24)
+    add_sprite("memory_locket",  inv_sps,  ("Hornet_icon_0005_R_saint_locket",), 26)
+    add_sprite("relic",          inv_sps,  ("Hornet_icon_0006_R_psalm_spool",), 26)
+    add_sprite("simple_key",     inv_sps,  ("I_slab_key", "I_key_whiteward"), 26)
+    add_sprite("craftmetal",     inv_sps,  ("Hornet_Tool_Metal",), 26)
+    add_sprite("mask_shard",     inv_sps,  ("Inv_0030_inv_health_backboard_mask_1",), 26)
+    add_sprite("spool_fragment", inv_sps,  ("Hornet_Spool_Upgrade_Shop_Icon_full",), 26)
+    add_sprite("needle_upgrade", inv_sps,  ("oil_phial", "Hornet_Tool_Metal"), 26)
+    add_sprite("ability",        inv_sps,  ("Hornet_Spool_Upgrade_Shop_Icon_full",), 26)
+
+    # Archetype 2: Mossberry hanging/dropped world sprite
+    add_sprite("moss_berry",     core_sps, ("moss_berry_fruit0000",), 32)
+
+    # Archetype 3: Silk Spool & Heart Piece world sprites
+    add_sprite("world_spool",    core_sps, ("spool_upgrade_pickup",), 36)
+    add_sprite("world_heart",    core_sps, ("Heart_Piece_01",), 34)
+
+    # Archetype 4: Rosary bead + Shell Shard Fossil (intact & broken)
+    add_sprite("world_rosary",   core_sps, ("rosary_cache__0002_rosary_red0000-copy-8",), 14)
+    add_sprite("world_shard",    inv_sps,  ("I_shell_shard_icon_large", "Shell_shard_icon"), 14)
+    add_sprite("fossil_intact",  shell_sps, ("shell_shard_fossil__0009_large_uni", "shell_shard_fossil__0006_large_uni"), 44)
+    add_sprite("fossil_broken",  shell_sps, ("shell_shard_fossil__0005_large_uni_base", "shell_shard_fossil__0000_large_round_base"), 32)
+
+    # Archetype 5: Chest closed & opened (intact pile vs shattered lid piece)
+    add_sprite("chest_closed",   core_sps, ("song_shard__0011_under_chest",), 46)
+    add_sprite("chest_opened",   core_sps, ("song_shard__0006_under_chest_piece1",), 42)
+
+    # Archetype 7: Lost Flea idle + fly-away frames
+    add_sprite("flea_0",         flea_sps, ("flea_travel_left0000",), 32)
+    add_sprite("flea_fly0",      flea_sps, ("flea_travel_right0000",), 34)
+    add_sprite("flea_fly1",      flea_sps, ("flea_travel_right0002",), 34)
+    add_sprite("flea_fly2",      flea_sps, ("flea_travel_right0004",), 34)
 
     shiny_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/shiny_item_anims.spriteatlas.bundle")
     def _fit_shiny(src_im):
