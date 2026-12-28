@@ -579,18 +579,95 @@ static const struct { const char *room; const char *zh; const char *en; const ch
 };
 #define NUM_BELLWAYS ((int)(sizeof(BELLWAYS)/sizeof(BELLWAYS[0])))
 
-static const char *save_path(void) {
+static int g_saveSlot = 0;         /* 0..3 -> save1.dat..save4.dat */
+static int g_delConfirmSlot = -1;  /* >=0 while awaiting X confirm delete */
+
+static const char *save_path_for(int slot, bool forRead) {
+    static char buf[96];
+    if (slot < 0 || slot > 3) slot = 0;
 #ifdef __HOST__
-    const char *env = getenv("SS_SAVE_FILE");
-    if (env && *env) return env;
-    return "/tmp/ss3ds_host_save.dat";
+    if (slot == 0) {
+        const char *env = getenv("SS_SAVE_FILE");
+        if (env && *env) return env;
+    }
+    snprintf(buf, sizeof buf, "/tmp/ss3ds_host_save%d.dat", slot + 1);
+    if (forRead && slot == 0) {
+        FILE *t = fopen(buf, "rb");
+        if (t) { fclose(t); return buf; }
+        FILE *leg = fopen("/tmp/ss3ds_host_save.dat", "rb");
+        if (leg) { fclose(leg); return "/tmp/ss3ds_host_save.dat"; }
+    }
+    return buf;
 #else
-    return "sdmc:/3ds/ss3ds/save.dat";
+    snprintf(buf, sizeof buf, "sdmc:/3ds/ss3ds/save%d.dat", slot + 1);
+    if (forRead && slot == 0) {
+        FILE *t = fopen(buf, "rb");
+        if (t) { fclose(t); return buf; }
+        FILE *leg = fopen("sdmc:/3ds/ss3ds/save.dat", "rb");
+        if (leg) { fclose(leg); return "sdmc:/3ds/ss3ds/save.dat"; }
+    }
+    return buf;
 #endif
 }
 
-// Session persistence for collected world items (mossberries, relics, lockets, bundles, etc.)
-#define MAX_COLLECTED_LOG 256
+static const char *save_path(void) { return save_path_for(g_saveSlot, false); }
+
+static void save_delete_slot(int slot) {
+    char p[96];
+    snprintf(p, sizeof p, "%s", save_path_for(slot, false));
+    remove(p);
+#ifdef __HOST__
+    if (slot == 0) remove("/tmp/ss3ds_host_save.dat");
+#else
+    if (slot == 0) remove("sdmc:/3ds/ss3ds/save.dat");
+#endif
+}
+
+typedef struct {
+    bool exists;
+    char room[48];
+    int hp, maxHp, rosaries, berries, fleas;
+    bool cocoon;
+} SaveSlotSummary;
+
+static void save_probe_slot(int slot, SaveSlotSummary *out) {
+    memset(out, 0, sizeof *out);
+    FILE *f = fopen(save_path_for(slot, true), "rb");
+    if (!f) return;
+    char magic[16] = "", rm[48] = "tut_01";
+    float bx = 0, by = 0;
+    int hp=5, maxHp=5, bMaxHp=0, silk=0, silkMax=9, nailDmg=5, spUp=0, spFr=0, mSh=0;
+    int ros=0, sh=0, cr=0, ask=0, bdef=0;
+    unsigned int abMask=0, tMask=0;
+    int shopB[6] = {0};
+    if (fscanf(f, "%15s %47s %f %f %d %d %d %d %d %d %d %d %d %d %d %d %d %d %u %u %d %d %d %d %d %d",
+               magic, rm, &bx, &by, &hp, &maxHp, &bMaxHp, &silk, &silkMax, &nailDmg,
+               &spUp, &spFr, &mSh, &ros, &sh, &cr, &ask, &bdef, &abMask, &tMask,
+               &shopB[0], &shopB[1], &shopB[2], &shopB[3], &shopB[4], &shopB[5]) == 26 &&
+        (!strcmp(magic, "SSSV2") || !strcmp(magic, "SSSV3") || !strcmp(magic, "SSSV4"))) {
+        out->exists = true;
+        snprintf(out->room, sizeof out->room, "%s", rm);
+        out->hp = hp > 0 ? hp : 5;
+        out->maxHp = maxHp > 0 ? maxHp : 5;
+        out->rosaries = ros;
+        if (!strcmp(magic, "SSSV3") || !strcmp(magic, "SSSV4")) {
+            int ca = 0, cr2 = 0; char crm[48] = ""; float cx2 = 0, cy2 = 0;
+            if (fscanf(f, "%d %47s %f %f %d", &ca, crm, &cx2, &cy2, &cr2) == 5)
+                out->cocoon = (ca != 0);
+        }
+        if (!strcmp(magic, "SSSV4")) {
+            int mb = 0, fl = 0, ta = 0, at = 0, ncl = 0; unsigned int bwm = 0;
+            if (fscanf(f, "%d %d %u %d %d %d", &mb, &fl, &bwm, &ta, &at, &ncl) == 6) {
+                out->berries = mb >= 0 ? mb : 0;
+                out->fleas = fl >= 0 ? fl : 0;
+            }
+        }
+    }
+    fclose(f);
+}
+
+// Persistent log for collected/broken non-renewable world items (pickups, barriers, fossils, rosary strings, spools, bosses)
+#define MAX_COLLECTED_LOG 1024
 typedef struct { char room[48]; char kind[32]; int rx, ry; } CollectedEntry;
 static CollectedEntry g_collectedLog[MAX_COLLECTED_LOG];
 static int g_nCollectedLog = 0;
@@ -803,15 +880,20 @@ static bool room_load(Room *r, const char *id) {
     if (spf) {
         char rn[40]; float sx, sy;
         while (r->nspools < MAX_SPOOLS && fscanf(spf, "%39s %f %f", rn, &sx, &sy) == 3)
-            if (!strcmp(rn, id)) r->spools[r->nspools++] = (SilkSpool){ sx, sy, false };
+            if (!strcmp(rn, id)) {
+                bool done = pickup_was_collected(id, "silk_spool", sx, sy);
+                r->spools[r->nspools++] = (SilkSpool){ sx, sy, done };
+            }
         fclose(spf);
     }
     FILE *brf = fopen("romfs:/rooms/barriers.txt", "rb");
     if (brf) {
         char rn[40]; float x0, y0, x1, y1; int hp, kind;
         while (r->nbarriers < MAX_BARRIERS && fscanf(brf, "%39s %f %f %f %f %d %d", rn, &x0, &y0, &x1, &y1, &hp, &kind) == 7) {
-            if (!strcmp(rn, id))
-                r->barriers[r->nbarriers++] = (Barrier){ x0, y0, x1, y1, hp, hp, kind, -1, 0.0f, false };
+            if (!strcmp(rn, id)) {
+                bool done = pickup_was_collected(id, "barrier", (x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
+                r->barriers[r->nbarriers++] = (Barrier){ x0, y0, x1, y1, done ? 0 : hp, hp, kind, -1, 0.0f, done };
+            }
         }
         fclose(brf);
     }
@@ -821,7 +903,10 @@ static bool room_load(Room *r, const char *id) {
         while (r->nprops < MAX_PROPS && fscanf(prf, "%39s %d %f %f", rn, &kind, &px, &py) == 4) {
             if (!strcmp(rn, id)) {
                 int hp = (kind == 1) ? 3 : ((kind == 0) ? 2 : 1);
-                r->props[r->nprops++] = (RoomProp){ px, py, kind, hp, -1, 0.0f, false };
+                bool done = false;
+                if (kind == 0 || kind == 1)
+                    done = pickup_was_collected(id, kind == 0 ? "prop_rosary" : "prop_fossil", px, py);
+                r->props[r->nprops++] = (RoomProp){ px, py, kind, done ? 0 : hp, -1, 0.0f, done };
             }
         }
         fclose(prf);
@@ -1308,7 +1393,7 @@ static void spawn_enemies_for_room(const char *id) {
                 if (strstr(enm, "Ambient") || strstr(enm, "ambient") || strstr(enm, "Receiver") ||
                     strstr(enm, "_Coil") || strstr(enm, "_Butt") || strstr(enm, "_Spike") ||
                     strstr(enm, "replaced") || strstr(enm, "Centipede_Trap") || hp >= 9999) continue;
-                if (!strcmp(id, "tut_03") && g_bossDefeated) continue;
+                if ((!strcmp(id, "tut_03") && g_bossDefeated) || pickup_was_collected(id, "boss_defeated", 0, 0)) continue;
                 Enemy *b = &g_enemies[g_nEnemies++];
                 memset(b, 0, sizeof *b);
                 b->life = ES_ALIVE; b->kind = EK_BOSS;
@@ -1548,20 +1633,46 @@ static void play_anim(const char *name, bool restart) {
     P.curAnim = idx; P.animT = 0; P.animFrame = 0; P.animDir = 1;
 }
 
+static bool tool_is_owned(int idx);
+static void shop_reset(void);
+
+static bool crest_is_owned(int c) {
+    if (c == 0) return true; /* Hunter Crest is always owned at New Game */
+    int unlocked = (g_bossDefeated ? 1 : 0) + (g_mossBerries / 2) + (g_fleasRescued / 3);
+    return c <= unlocked;
+}
+
 static void player_init_new_game(void) {
-    // 1:1 Silksong PlayerData.SetupNewPlayerData / [DefaultValue] attributes
+    // 1:1 Silksong PlayerData.SetupNewPlayerData / [DefaultValue] attributes — zero junk starting gear!
     g_crest = PD_INIT_CREST_ID;
     for (int i = 0; i < NUM_TOOLS; i++) TOOLS[i].equipped = false;
+    shop_reset();
     P.maxHp = PD_INIT_MAX_HEALTH;
     P.hp = PD_INIT_HEALTH;
+    P.bonusMaxHp = 0;
     P.silk = PD_INIT_SILK;
     P.silkMax = PD_INIT_SILK_MAX;
+    P.spoolUpgrades = 0;
+    P.spoolFragments = 0;
+    P.maskShards = 0;
     P.nailDamage = PD_INIT_NAIL_DAMAGE;
     P.rosaries = PD_INIT_GEO;
-    P.toolAmmo = 10;
+    P.toolAmmo = 0;
     P.activeTool = 0;
     P.fleaBrewT = 0.0f;
     P.shards = PD_INIT_SHELL_SHARDS;
+    g_mossBerries = 0;
+    g_fleasRescued = 0;
+    g_bellwayMask = 0;
+    g_nCollectedLog = 0;
+    memset(g_collectedLog, 0, sizeof g_collectedLog);
+    g_cocoonActive = false;
+    g_cocoonRoom[0] = 0;
+    g_cocoonX = 0; g_cocoonY = 0; g_cocoonRosaries = 0;
+    g_bossDefeated = false;
+    snprintf(g_benchRoom, sizeof g_benchRoom, "tut_01");
+    g_benchX = 47.94f; g_benchY = 6.57f;
+    g_hasSave = false;
     P.hasDash = PD_INIT_HAS_DASH != 0;
     P.hasBrolly = PD_INIT_HAS_BROLLY != 0;
     P.hasWalljump = PD_INIT_HAS_WALLJUMP != 0;
@@ -1585,7 +1696,7 @@ static void player_init_new_game(void) {
 static void player_reset(float sx, float sy) {
     P.x = sx; P.y = sy + 0.5f;
     P.vx = P.vy = 0; P.facing = 1;
-    P.maxHp = PD_INIT_MAX_HEALTH + (TOOLS[3].equipped ? 2 : 0);
+    P.maxHp = PD_INIT_MAX_HEALTH + P.bonusMaxHp + (TOOLS[3].equipped ? 2 : 0);
     P.hp = P.maxHp;
     if (P.silkMax <= 0) P.silkMax = PD_INIT_SILK_MAX;
     if (P.nailDamage <= 0) P.nailDamage = PD_INIT_NAIL_DAMAGE;
@@ -1616,7 +1727,7 @@ static bool hit_box(float cx, float cy, float hw, float hh) {
 }
 
 /* ==================== Game Modes, Prologue, Act Cards, Dialogue ==================== */
-typedef enum { GM_TITLE = 0, GM_CHAPTERS, GM_PROLOGUE, GM_VIDEO, GM_ACTCARD, GM_PLAY } GameMode;
+typedef enum { GM_TITLE = 0, GM_SAVES, GM_CHAPTERS, GM_PROLOGUE, GM_VIDEO, GM_ACTCARD, GM_PLAY } GameMode;
 static GameMode g_mode = GM_TITLE;
 static int g_titleSel = 0, g_chapSel = 0;
 static float g_seqT = 0.0f;
@@ -1675,6 +1786,20 @@ static ShopItem SHOP_ITEMS[] = {
     { "罗盘针",   "下屏地图精准定位",         "tool_compass",   30, 5, 1, 0 },
 };
 #define NUM_SHOP_ITEMS ((int)(sizeof(SHOP_ITEMS)/sizeof(SHOP_ITEMS[0])))
+
+static void shop_reset(void) {
+    for (int i = 0; i < NUM_SHOP_ITEMS; i++) SHOP_ITEMS[i].bought = 0;
+}
+
+static bool tool_is_owned(int idx) {
+    if (idx == 0) return SHOP_ITEMS[3].bought > 0 || P.hasDash;
+    if (idx == 1) return SHOP_ITEMS[4].bought > 0 || P.hasBrolly;
+    if (idx == 2) return P.hasSilkSkill[0] || g_mossBerries >= 1;
+    if (idx == 3) return P.bonusMaxHp >= 1;
+    if (idx == 4) return g_fleasRescued >= 1;
+    if (idx == 5) return SHOP_ITEMS[5].bought > 0 || P.hasQuill;
+    return false;
+}
 
 static bool g_shopOpen = false;
 static int  g_shopSel = 0;
@@ -1825,7 +1950,7 @@ static const char *boss_display_name(const char *raw, const char *roomId) {
 }
 
 static bool save_bench_load(void) {
-    FILE *f = fopen(save_path(), "rb");
+    FILE *f = fopen(save_path_for(g_saveSlot, true), "rb");
     if (!f) return false;
     char magic[16] = "";
     char rm[48] = "tut_01";
@@ -1840,7 +1965,7 @@ static bool save_bench_load(void) {
                &shopB[0], &shopB[1], &shopB[2], &shopB[3], &shopB[4], &shopB[5]) == 26 && (!strcmp(magic, "SSSV2") || !strcmp(magic, "SSSV3") || !strcmp(magic, "SSSV4"))) {
         if (!strcmp(magic, "SSSV3") || !strcmp(magic, "SSSV4")) {
             int ca = 0, cr2 = 0; char crm[48] = ""; float cx2 = 0, cy2 = 0;
-            if (fscanf(f, "%d %31s %f %f %d", &ca, crm, &cx2, &cy2, &cr2) == 5) {
+            if (fscanf(f, "%d %47s %f %f %d", &ca, crm, &cx2, &cy2, &cr2) == 5) {
                 g_cocoonActive = (ca != 0);
                 snprintf(g_cocoonRoom, sizeof g_cocoonRoom, "%s", crm);
                 g_cocoonX = cx2; g_cocoonY = cy2; g_cocoonRosaries = cr2;
@@ -1984,7 +2109,6 @@ static bool shop_buy(int idx) {
 #ifdef __HOST__
     HMET.shopPurchases++;
 #endif
-    save_bench_store(NULL, 0, 0);
     return true;
 }
 
@@ -2137,7 +2261,6 @@ static void update_drops(float dt) {
                     g_currencyT = 4.0f;
                     ss_audio_sfx("land");
                 } else if (d->kind == 5) {
-                    pickup_mark_collected(R.id, "moss_berry", d->x, d->y);
                     unlock_pickup_kind("moss_berry");
                     spawn_wave_fx(P.x, P.y + 0.9f, 1.4f);
                     ss_audio_sfx("bind");
@@ -2261,8 +2384,13 @@ static void spawn_proj(int kind, float x, float y, float vx, float vy, int dmg, 
 
 static void use_active_red_tool(void) {
     if (P.dying || P.bindT > 0) return;
+    if (!tool_is_owned(2) && !tool_is_owned(4)) {
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "尚未获得主动工具" : (g_lang == LANG_ES ? "Sin herramientas" : "No tool owned"));
+        g_shopMsgT = 1.4f;
+        return;
+    }
     if (P.activeTool == 2) {
-        if (P.toolAmmo < 2) { snprintf(g_shopMsg, sizeof g_shopMsg, "工具弹药不足"); g_shopMsgT = 1.4f; return; }
+        if (!tool_is_owned(4) || P.toolAmmo < 2) { snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "跳蚤酒未获得或弹药不足" : "Unavailable / No ammo"); g_shopMsgT = 1.4f; return; }
         P.toolAmmo -= 2;
         P.fleaBrewT = 8.0f;
         ss_audio_sfx("bind");
@@ -2435,6 +2563,7 @@ static void update_enemies(float dt) {
             if (e->timer <= 0) {
                 e->life = ES_GONE;
                 g_bossDefeated = true;
+                pickup_mark_collected(R.id, "boss_defeated", 0, 0);
                 g_arenaLocked = false;
                 memset(g_bossRocks, 0, sizeof g_bossRocks);
                 g_shakeT = 0.45f;
@@ -3042,10 +3171,10 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             g_cocoonY = P.y + 1.4f;
             g_cocoonRosaries = P.rosaries;
             P.rosaries = 0;
-            save_bench_store(NULL, 0, 0);
-            // Respawn at the LAST RESTED BENCH playing official Respawn Wake!
+            // Respawn at the LAST RESTED BENCH playing official Respawn Wake, THEN save cleanly (never save hp=0!)
             enter_room(g_benchRoom, g_benchX, g_benchY, false);
             player_reset(g_benchX, g_benchY);
+            save_bench_store(NULL, 0, 0);
             play_anim("Respawn Wake", true);
             g_fadeT = 0.35f;
         }
@@ -3390,13 +3519,18 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                     P.shards += 1; g_currencyT = 2.0f;
                     burst_parts(pr->x, pr->y, 12, 6.0f, 0.35f, 2.6f, 12.0f, 155, 205, 115);
                 }
-                if (pr->hp <= 0) pr->broken = true;
+                if (pr->hp <= 0) {
+                    pr->broken = true;
+                    if (pr->kind == 0 || pr->kind == 1)
+                        pickup_mark_collected(R.id, pr->kind == 0 ? "prop_rosary" : "prop_fossil", pr->x, pr->y);
+                }
             }
         }
         for (int i = 0; i < R.nspools; i++) {
             SilkSpool *sp = &R.spools[i];
             if (!sp->broken && fabsf(sp->x - P.x) < 3.6f && fabsf(sp->y - (P.y + 0.9f)) < 2.6f) {
                 sp->broken = true;
+                pickup_mark_collected(R.id, "silk_spool", sp->x, sp->y);
                 P.silk += 3;
                 if (P.silk > P.silkMax) P.silk = P.silkMax;
                 ss_audio_sfx("hit");
@@ -3419,7 +3553,6 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             burst_parts(g_cocoonX, g_cocoonY, 24, 8.5f, 0.50f, 3.2f, -2.0f, 255, 254, 246);
             snprintf(g_shopMsg, sizeof g_shopMsg, "取回灵丝茧！恢复全部念珠与灵丝");
             g_shopMsgT = 2.6f;
-            save_bench_store(NULL, 0, 0);
         }
         float sx0 = P.x + (P.facing > 0 ? -0.4f : -3.4f);
         float sx1 = P.x + (P.facing > 0 ?  3.4f :  0.4f);
@@ -3438,6 +3571,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                 else              burst_parts(bx, by, b->hp <= 0 ? 22 : 10, 7.5f, 0.45f, 3.0f, 14.0f, 210, 205, 195);
                 if (b->hp <= 0) {
                     b->broken = true;
+                    pickup_mark_collected(R.id, "barrier", (b->x0 + b->x1) * 0.5f, (b->y0 + b->y1) * 0.5f);
                     g_shakeT = 0.16f;
                 }
             }
@@ -3650,9 +3784,9 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                 ss_audio_sfx("hurt");
                 burst_parts(P.x, P.y + 0.6f, 12, 6.0f, 0.35f, 2.5f, 8.0f, hz->kind ? 255 : 230, hz->kind ? 120 : 230, hz->kind ? 40 : 240);
                 if (P.hp <= 0) {
-                    P.hp = 0; P.dying = true; P.deathT = 0.0f;
-                    g_cocoonActive = true; snprintf(g_cocoonRoom, sizeof g_cocoonRoom, "%s", R.id);
-                    g_cocoonX = g_safeX; g_cocoonY = g_safeY; g_cocoonRosaries = P.rosaries; P.rosaries = 0;
+                    P.hp = 0; P.dying = true; P.deathT = 0.85f;
+                    P.x = g_safeX; P.y = g_safeY;
+                    P.vx = 0; P.vy = 0;
                     ss_audio_sfx("hero_die");
                 } else {
                     P.x = g_safeX; P.y = g_safeY + 0.2f; P.vx = 0; P.vy = 0; P.invulnT = 1.1f;
@@ -4494,16 +4628,21 @@ static void draw_top(void) {
         ui_draw_sc("inv_spell_core", 336, 82, 0.64f);
         ui_draw_sc("inv_divider", TOP_W / 2.0f, 94, 1.80f);
 
-        // Official Tool sockets & rings
+        // Official Tool sockets & rings (unowned tools shown dimmed)
         static const char *TOOL_ICONS[NUM_TOOLS] = { "tool_dash", "tool_cloak", "tool_sling", "tool_mask", "tool_brew", "tool_compass" };
         for (int i = 0; i < NUM_TOOLS; i++) {
             float y = 102 + i * 21;
+            bool owned = tool_is_owned(i);
             if (i == g_toolSel) ui_draw_sc("inv_cursor", 24, y + 10, 0.75f);
-            ui_draw_sc(TOOLS[i].equipped ? "tool_ring" : "tool_socket", 42, y + 10, 0.86f);
-            ui_draw_sc(TOOL_ICONS[i], 42, y + 10, TOOLS[i].equipped ? 0.78f : 0.62f);
-            char line[128]; snprintf(line, sizeof line, "%s  ·  %s", TOOLS[i].name, TOOLS[i].desc);
-            zh_draw(line, 62, y + 1, 0.54f, TOOLS[i].equipped ? C2D_Color32(255, 250, 245, 255) : C2D_Color32(165, 160, 170, 215));
-            ui_draw_sc(TOOLS[i].equipped ? "charm_cost" : "charm_cost_empty", TOP_W - 30, y + 10, 0.85f);
+            ui_draw_sc((owned && TOOLS[i].equipped) ? "tool_ring" : "tool_socket", 42, y + 10, 0.86f);
+            if (owned) ui_draw_sc(TOOL_ICONS[i], 42, y + 10, TOOLS[i].equipped ? 0.78f : 0.62f);
+            char line[144];
+            if (owned) snprintf(line, sizeof line, "%s  ·  %s", TOOLS[i].name, TOOLS[i].desc);
+            else snprintf(line, sizeof line, "%s  (%s)", TOOLS[i].name, (g_lang == LANG_ZH) ? "未获得" : (g_lang == LANG_ES ? "Bloqueado" : "Locked"));
+            zh_draw(line, 62, y + 1, 0.54f,
+                    !owned ? C2D_Color32(110, 105, 115, 175)
+                           : (TOOLS[i].equipped ? C2D_Color32(255, 250, 245, 255) : C2D_Color32(175, 170, 180, 215)));
+            ui_draw_sc((owned && TOOLS[i].equipped) ? "charm_cost" : "charm_cost_empty", TOP_W - 30, y + 10, 0.85f);
         }
     }
     // Bellway Fast Travel Overlay
@@ -4740,9 +4879,7 @@ static void draw_title_screen(void) {
     else if (g_lang == LANG_ES) snprintf(langLine, sizeof langLine, "Idioma: ◀ %s ▶", ss_lang_name(g_lang));
     else                        snprintf(langLine, sizeof langLine, "Language: ◀ %s ▶", ss_lang_name(g_lang));
 
-    items[0] = g_hasSave
-        ? ((g_lang == LANG_ZH) ? "继续游戏" : (g_lang == LANG_ES ? "Continuar" : "Continue"))
-        : ss_tr("MainMenu", "MAIN_START");
+    items[0] = ss_tr("MainMenu", "MAIN_START");
     items[1] = ss_tr("MainMenu", "MAIN_EXTRAS");
     items[2] = langLine;
     items[3] = ss_tr("MainMenu", "MAIN_QUIT");
@@ -4761,6 +4898,59 @@ static void draw_title_screen(void) {
         ? "↑/↓ 选择 · A 确认 · ◀/▶ 或 L/R 切换语言"
         : (g_lang == LANG_ES ? "↑/↓ Elegir · A Aceptar · ◀/▶ o L/R Idioma" : "↑/↓ Select · A Confirm · ◀/▶ or L/R Language");
     zh_draw_centered(hint, TOP_W / 2.0f, 216.0f, 0.38f, C2D_Color32(195, 185, 188, 195));
+}
+
+static void draw_saves_screen(void) {
+    C2D_DrawRectSolid(0, 0, 0.0f, TOP_W, TOP_H, C2D_Color32(10, 4, 7, 255));
+    int fBg = spr_named(&S_TITLE, "title_bg");
+    if (fBg >= 0) {
+        const Frame *bf = &S_TITLE.frames[fBg];
+        C2D_DrawImageAt(bf->img, 0, 0, 0.05f, NULL, (float)TOP_W / bf->w, (float)TOP_H / bf->h);
+    }
+    C2D_DrawRectSolid(0, 0, 0.10f, TOP_W, TOP_H, C2D_Color32(6, 4, 8, 175));
+    const char *hdr = (g_lang == LANG_ZH) ? "选择存档" : (g_lang == LANG_ES ? "Elegir partida" : "Select Save");
+    zh_draw_centered(hdr, TOP_W / 2.0f, 12.0f, 0.64f, C2D_Color32(255, 246, 232, 255));
+    ui_draw_sc("inv_divider", TOP_W / 2.0f, 34.0f, 1.55f);
+
+    for (int s = 0; s < 4; s++) {
+        SaveSlotSummary sm;
+        save_probe_slot(s, &sm);
+        float y = 44.0f + s * 42.0f;
+        bool sel = (s == g_saveSlot);
+        C2D_DrawRectSolid(36.0f, y, 0.25f, TOP_W - 72.0f, 36.0f,
+                          sel ? C2D_Color32(82, 22, 32, 210) : C2D_Color32(18, 14, 22, 195));
+        C2D_DrawRectSolid(36.0f, y, 0.26f, TOP_W - 72.0f, 1.0f,
+                          sel ? C2D_Color32(245, 225, 195, 235) : C2D_Color32(115, 102, 108, 140));
+        if (sel) {
+            float p = 0.56f + 0.06f * sinf(g_uiClock * 7.0f);
+            ui_draw_sc("inv_cursor", 24.0f, y + 18.0f, p);
+        }
+        char l1[96], l2[128];
+        if (!sm.exists) {
+            if (g_lang == LANG_ZH) snprintf(l1, sizeof l1, "存档 %d  —  空存档 (开始新游戏)", s + 1);
+            else if (g_lang == LANG_ES) snprintf(l1, sizeof l1, "Ranura %d  —  Vacía (Nueva partida)", s + 1);
+            else snprintf(l1, sizeof l1, "Slot %d  —  Empty (New Game)", s + 1);
+            zh_draw(l1, 48.0f, y + 10.0f, 0.50f, sel ? C2D_Color32(255, 248, 235, 255) : C2D_Color32(180, 174, 182, 215));
+        } else if (g_delConfirmSlot == s) {
+            zh_draw((g_lang == LANG_ZH) ? "再按 X 确认删除此存档  ·  B 取消" :
+                    (g_lang == LANG_ES ? "Pulsa X para borrar  ·  B cancelar" : "Press X again to delete  ·  B cancel"),
+                    48.0f, y + 10.0f, 0.48f, C2D_Color32(255, 125, 120, 255));
+        } else {
+            snprintf(l1, sizeof l1, "%s %d · %s%s",
+                     (g_lang == LANG_ZH) ? "存档" : (g_lang == LANG_ES ? "Ranura" : "Slot"),
+                     s + 1, sm.room,
+                     sm.cocoon ? ((g_lang == LANG_ZH) ? "  [灵丝茧]" : "  [Cocoon]") : "");
+            if (g_lang == LANG_ZH)
+                snprintf(l2, sizeof l2, "生命 %d/%d · 念珠 %d · 苔莓 %d · 跳蚤 %d", sm.hp, sm.maxHp, sm.rosaries, sm.berries, sm.fleas);
+            else
+                snprintf(l2, sizeof l2, "HP %d/%d · Rosaries %d · Berries %d · Fleas %d", sm.hp, sm.maxHp, sm.rosaries, sm.berries, sm.fleas);
+            zh_draw(l1, 48.0f, y + 3.0f, 0.48f, C2D_Color32(255, 246, 232, 255));
+            zh_draw(l2, 48.0f, y + 19.0f, 0.39f, C2D_Color32(215, 205, 195, 230));
+        }
+    }
+    const char *ft = (g_lang == LANG_ZH) ? "↑/↓ 选择 · A 读取/新建 · X 删除 · B 返回"
+                   : (g_lang == LANG_ES ? "↑/↓ · A Cargar/Nueva · X Borrar · B Volver" : "↑/↓ Select · A Load/New · X Delete · B Back");
+    zh_draw_centered(ft, TOP_W / 2.0f, 218.0f, 0.38f, C2D_Color32(200, 190, 190, 205));
 }
 
 typedef struct { const char *zh, *en, *es; int kind; const char *target; int act; } ChapEntry;
@@ -5021,7 +5211,6 @@ int main(void) {
     }
 
     ss_lang_init();
-    save_bench_load();
     ss_audio_init();
 
     bool is3D = osGet3DSliderState() > 0.01f;
@@ -5071,7 +5260,6 @@ int main(void) {
 
     player_init_new_game();
     player_reset(R.spawnx, R.spawny);
-    save_bench_load();
     g_tutStep = 0; g_tutStartX = P.x;
     spawn_enemies_for_room("tut_01");
     ss_audio_bgm("romfs:/audio/bgm_moss.ogg", true, 0.55f);
@@ -5203,17 +5391,44 @@ int main(void) {
                 ss_audio_sfx("hit");
             } else if (down & KEY_A) {
                 if (g_titleSel == 0) {
-                    if (g_hasSave && save_bench_load()) {
-                        g_mode = GM_PLAY;
-                        enter_room(g_benchRoom, g_benchX, g_benchY, false);
-                    } else {
-                        player_init_new_game(); g_wakePending = true; g_tutStep = 0; g_mode = GM_PROLOGUE; g_seqT = 0.0f; ss_audio_stop_bgm();
-                    }
+                    g_mode = GM_SAVES;
+                    g_delConfirmSlot = -1;
                 }
                 else if (g_titleSel == 1) { g_mode = GM_CHAPTERS; }
                 else if (g_titleSel == 3) break;
             }
             if (down & KEY_START) break;
+            }
+        } else if (g_mode == GM_SAVES) {
+            if (down & KEY_DUP)   { g_saveSlot = (g_saveSlot + 3) % 4; g_delConfirmSlot = -1; }
+            if (down & KEY_DDOWN) { g_saveSlot = (g_saveSlot + 1) % 4; g_delConfirmSlot = -1; }
+            if (down & KEY_B) {
+                if (g_delConfirmSlot >= 0) g_delConfirmSlot = -1;
+                else g_mode = GM_TITLE;
+            }
+            if (down & KEY_X) {
+                SaveSlotSummary sm; save_probe_slot(g_saveSlot, &sm);
+                if (sm.exists) {
+                    if (g_delConfirmSlot == g_saveSlot) {
+                        save_delete_slot(g_saveSlot);
+                        g_delConfirmSlot = -1;
+                        ss_audio_sfx("hit");
+                    } else {
+                        g_delConfirmSlot = g_saveSlot;
+                    }
+                }
+            }
+            if (down & KEY_A) {
+                g_delConfirmSlot = -1;
+                player_init_new_game();
+                if (save_bench_load()) {
+                    g_mode = GM_PLAY;
+                    enter_room(g_benchRoom, g_benchX, g_benchY, false);
+                    player_reset(g_benchX, g_benchY);
+                } else {
+                    g_wakePending = true; g_tutStep = 0; g_mode = GM_PROLOGUE; g_seqT = 0.0f;
+                    ss_audio_stop_bgm();
+                }
             }
         } else if (g_mode == GM_CHAPTERS) {
             if (down & KEY_DUP) g_chapSel = (g_chapSel + NUM_CHAPS - 1) % NUM_CHAPS;
@@ -5309,14 +5524,27 @@ int main(void) {
             } else {
                 if (down & KEY_SELECT) g_menuOpen = !g_menuOpen;
                 if (g_menuOpen) {
-                    if (down & KEY_DLEFT)  g_crest = (g_crest + NUM_CRESTS - 1) % NUM_CRESTS;
-                    if (down & KEY_DRIGHT) g_crest = (g_crest + 1) % NUM_CRESTS;
+                    if (down & KEY_DLEFT) {
+                        for (int k = 1; k <= NUM_CRESTS; k++) {
+                            int cand = (g_crest + NUM_CRESTS - k) % NUM_CRESTS;
+                            if (crest_is_owned(cand)) { g_crest = cand; break; }
+                        }
+                    }
+                    if (down & KEY_DRIGHT) {
+                        for (int k = 1; k <= NUM_CRESTS; k++) {
+                            int cand = (g_crest + k) % NUM_CRESTS;
+                            if (crest_is_owned(cand)) { g_crest = cand; break; }
+                        }
+                    }
                     if (down & KEY_DUP) g_toolSel = (g_toolSel + NUM_TOOLS - 1) % NUM_TOOLS;
                     if (down & KEY_DDOWN) g_toolSel = (g_toolSel + 1) % NUM_TOOLS;
                     if (down & KEY_L) P.activeSilkSkill = (P.activeSilkSkill + 5) % 6;
                     if (down & KEY_R) P.activeSilkSkill = (P.activeSilkSkill + 1) % 6;
                     if (down & KEY_ZR) P.activeTool = (P.activeTool + 1) % 3;
-                    if (down & KEY_A) TOOLS[g_toolSel].equipped = !TOOLS[g_toolSel].equipped;
+                    if (down & KEY_A) {
+                        if (tool_is_owned(g_toolSel)) TOOLS[g_toolSel].equipped = !TOOLS[g_toolSel].equipped;
+                        else { snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "尚未获得该工具" : "Tool not owned"); g_shopMsgT = 1.4f; }
+                    }
                     if (down & KEY_B) g_menuOpen = false;
                 }
 
@@ -5396,9 +5624,8 @@ int main(void) {
                                             char mk[32]; snprintf(mk, sizeof mk, "mech_%d", m->kind);
                                             pickup_mark_collected(R.id, mk, m->x, m->y);
                                             P.hp = P.maxHp; P.silk = P.silkMax;
-                                            save_bench_store(R.id, m->x, m->y);
                                             ss_audio_sfx("bind");
-                                            snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "投币机已激活并存档！" : (g_lang == LANG_ES ? "¡Peaje activado!" : "Toll paid & saved!"));
+                                            snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "投币机已激活！" : (g_lang == LANG_ES ? "¡Peaje activado!" : "Toll paid!"));
                                         } else {
                                             snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "念珠不足 (需要 30)" : (g_lang == LANG_ES ? "Faltan rosarios (30)" : "Need 30 Rosaries"));
                                         }
@@ -5439,9 +5666,11 @@ int main(void) {
                             for (int i = 0; i < R.nbenches; i++) {
                                 if (fabsf(P.x - R.benches[i].x) < 2.2f && fabsf(P.y - R.benches[i].y) < 2.5f) {
                                     P.hp = P.maxHp; P.silk = P.silkMax;
-                                    while (P.toolAmmo < 10 && (P.shards >= 2 || P.toolAmmo < 4)) {
-                                        if (P.shards >= 2) P.shards -= 2;
-                                        P.toolAmmo++;
+                                    if (tool_is_owned(2) || tool_is_owned(4)) {
+                                        while (P.toolAmmo < 10 && (P.shards >= 2 || P.toolAmmo < 4)) {
+                                            if (P.shards >= 2) P.shards -= 2;
+                                            P.toolAmmo++;
+                                        }
                                     }
                                     save_bench_store(R.id, R.benches[i].x, R.benches[i].y);
                                     ss_audio_sfx("bind");
@@ -5592,6 +5821,7 @@ int main(void) {
             C2D_TargetClear(tgt, clr);
             C2D_SceneBegin(tgt);
             if (g_mode == GM_TITLE) draw_title_screen();
+            else if (g_mode == GM_SAVES) draw_saves_screen();
             else if (g_mode == GM_CHAPTERS) draw_chapters_screen();
             else if (g_mode == GM_PROLOGUE) draw_prologue_screen();
             else if (g_mode == GM_VIDEO) ss_video_draw_top();
