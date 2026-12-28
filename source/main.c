@@ -3037,8 +3037,9 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         HMET.slashes++;
         if (triggerChargeRelease) HMET.chargeSlashes++;
 #endif
-        // Cut real grass props within needle reach!
-        float sx = P.x + P.facing * 1.6f, sy = P.y + 0.6f;
+        // Cut real grass props within needle reach (respects UpSlash / DownSpike direction)!
+        float sx = (upHeld || (downHeld && !P.onGround)) ? P.x : (P.x + P.facing * 1.6f);
+        float sy = upHeld ? (P.y + 2.2f) : ((downHeld && !P.onGround) ? (P.y - 1.2f) : (P.y + 0.9f));
         for (int i = 0; i < R.ngrass; i++) {
             if (!R.grass[i].cut && fabsf(R.grass[i].x - sx) < 2.2f && fabsf(R.grass[i].y - sy) < 2.0f) {
                 R.grass[i].cut = true;
@@ -3101,10 +3102,11 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                 break;
             }
         }
-        // Knock down & collect nearby moss_berry with needle slash!
+        // Knock down & collect nearby moss_berry with needle slash (any direction or close body sweep)!
         for (int i = 0; i < R.npickups; i++) {
             if (!R.pickups[i].collected && !strcmp(R.pickups[i].kind, "moss_berry") &&
-                fabsf(R.pickups[i].x - sx) < 2.2f && fabsf(R.pickups[i].y - sy) < 2.4f) {
+                ((fabsf(R.pickups[i].x - sx) < 2.8f && fabsf(R.pickups[i].y - sy) < 3.0f) ||
+                 (fabsf(R.pickups[i].x - P.x) < 2.0f && fabsf(R.pickups[i].y - (P.y + 1.0f)) < 2.4f))) {
                 R.pickups[i].collected = true;
                 pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
                 unlock_pickup_kind(R.pickups[i].kind);
@@ -3300,6 +3302,21 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                     g_shakeT = 0.16f;
                 }
             }
+        }
+    }
+
+    // Direct jump-touch collect for hanging moss_berry!
+    for (int i = 0; i < R.npickups; i++) {
+        if (!R.pickups[i].collected && !strcmp(R.pickups[i].kind, "moss_berry") &&
+            fabsf(P.x - R.pickups[i].x) < 1.3f && fabsf((P.y + 1.0f) - R.pickups[i].y) < 1.5f) {
+            R.pickups[i].collected = true;
+            pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
+            unlock_pickup_kind(R.pickups[i].kind);
+            ss_audio_sfx("bind");
+            burst_parts(R.pickups[i].x, R.pickups[i].y + 0.5f, 16, 6.0f, 0.50f, 2.8f, 6.0f, 145, 235, 110);
+#ifdef __HOST__
+            HMET.pickupsCollected++;
+#endif
         }
     }
 
@@ -3824,13 +3841,16 @@ static void draw_top(void) {
         if (isAbility) {
             hud_silk_draw("bind_orb_5", px, py, 0.52f + 0.05f * sinf(g_uiClock * 5.0f));
             draw_shiny_fx(px, py, i * 0.50f, 1.0f);
+        } else if (isBerry) {
+            int cfi = spr_named(&S_COLLECT, "moss_berry");
+            if (cfi >= 0) collect_draw_idx(cfi, px, py, 0.90f, 0.54f);
+            draw_shiny_fx(px, py - 2.0f, i * 0.73f, 0.70f);
         } else {
-            int cfi = spr_named(&S_COLLECT, pk);
-            if (cfi < 0) cfi = spr_named(&S_COLLECT, "relic");
-            if (cfi >= 0) collect_draw_idx(cfi, px, py, isBerry ? 0.85f : 0.80f, 0.54f);
-            draw_shiny_fx(px, py - 2.0f, i * 0.73f, 0.75f);
+            int cfi = spr_named(&S_COLLECT, "shiny_idle");
+            if (cfi >= 0) collect_draw_idx(cfi, px, py, 0.75f + 0.08f * sinf(g_uiClock * 4.0f + i), 0.54f);
+            draw_shiny_fx(px, py, i * 0.73f, 0.90f);
         }
-        if (fabsf(P.x - R.pickups[i].x) < 2.2f && fabsf(P.y - R.pickups[i].y) < 2.4f && !D.open) {
+        if (fabsf(P.x - R.pickups[i].x) < 2.6f && fabsf((P.y + 1.0f) - R.pickups[i].y) < 2.8f && !D.open) {
             const char *ph =
                 isBerry ? ((g_lang == LANG_ZH) ? "Y 砍落 / ↑ 拾取苔莓" : (g_lang == LANG_ES ? "Y/↑ Baya de musgo" : "Y/↑ Mossberry"))
                 : !strcmp(pk, "spool_fragment") ? ((g_lang == LANG_ZH) ? "↑ 拾取线轴碎片" : (g_lang == LANG_ES ? "↑ Fragmento de carrete" : "↑ Spool Fragment"))
@@ -5064,7 +5084,7 @@ int main(void) {
                     if (down & KEY_DUP) {
                         bool acted = false;
                         for (int i = 0; i < R.npickups; i++) {
-                            if (!R.pickups[i].collected && fabsf(P.x - R.pickups[i].x) < 2.2f && fabsf(P.y - R.pickups[i].y) < 2.4f) {
+                            if (!R.pickups[i].collected && fabsf(P.x - R.pickups[i].x) < 2.6f && fabsf((P.y + 1.0f) - R.pickups[i].y) < 2.8f) {
                                 R.pickups[i].collected = true;
                                 pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
                                 unlock_pickup_kind(R.pickups[i].kind);

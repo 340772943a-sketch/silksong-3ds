@@ -286,28 +286,30 @@ def main():
     write_both("ss_maps.spr", map_items, maxsize=512)
 
     # 5. ss_props.spr (cage, bench, grass)
+    core_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/core.spriteatlas.bundle")
+    aspid_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/aspid.spriteatlas.bundle")
     prop_items = []
     cage_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/cage.spriteatlas.bundle")
     for k in ("Bonechurch_middle_bits_0013_cage_back", "Bonechurch_middle_bits_0010_cage_break"):
         if k in cage_sps:
             prop_items.append(("cage", fit_max(cage_sps[k], 96)))
             break
-    bench_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/swamp_bell_bench.spriteatlas.bundle")
-    for k in ("SC_0004_bell_bench_swamp", "SC_0004_bell_bench_swamp_second"):
-        if k in bench_sps:
-            prop_items.append(("bench", fit_max(bench_sps[k], 56)))
+    if "town_bench_lit" in core_sps:
+        prop_items.append(("bench", fit_max(core_sps["town_bench_lit"], 56)))
+    else:
+        bench_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/swamp_bell_bench.spriteatlas.bundle")
+        for k in ("SC_0004_bell_bench_swamp", "SC_0004_bell_bench_swamp_second"):
+            if k in bench_sps:
+                prop_items.append(("bench", fit_max(bench_sps[k], 56)))
+                break
+        else:
+            print("  MISS prop sprite: bench")
+    for k in ("simple_grass0000", "grass_01_idle0000", "grass_02_idle0000"):
+        if k in aspid_sps:
+            prop_items.append(("grass", fit_max(aspid_sps[k], 28)))
             break
-    # Procedural cuttable moss blade fallback (9x27)
-    gr_im = Image.new("RGBA", (9, 27), (0, 0, 0, 0))
-    gpx = gr_im.load()
-    for yy in range(27):
-        t = yy / 26.0
-        cx = 4.0 + math.sin(t * 2.2) * 1.4
-        hw = max(0.6, 2.6 * t)
-        for xx in range(9):
-            if abs(xx - cx) <= hw:
-                gpx[xx, yy] = (int(48 + 70 * (1.0 - t)), int(115 + 95 * (1.0 - t)), int(38 + 30 * (1.0 - t)), 255)
-    prop_items.append(("grass", gr_im))
+    else:
+        print("  MISS prop sprite: grass")
     write_both("ss_props.spr", prop_items, maxsize=256)
 
     # 6. ss_fx.spr (glow 64x64 soft radial glow)
@@ -322,24 +324,33 @@ def main():
             fpx[xx, yy] = (255, 255, 255, a)
     write_both("ss_fx.spr", [("glow", fx_im)], maxsize=128)
 
-    # 7. ss_barrier.spr (vine_wall, vine_damaged)
-    vine_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/bay_lifeblood_vines.spriteatlas.bundle")
+    # 7. ss_barrier.spr (vine_wall, vine_damaged) — real Moss Grotto vines from aspid.spriteatlas!
     bar_items = []
-    for k in ("BW_grow_vine_010005", "BW_grow_vine_010003", "BW_grow_vine_010000"):
-        if k in vine_sps:
-            bar_items.append(("vine_wall", fit_max(vine_sps[k], 128)))
+    for k in ("Moss_Thick_Vine_standard0001", "Moss_Thick_Vine_right0000"):
+        if k in aspid_sps:
+            bar_items.append(("vine_wall", fit_max(aspid_sps[k], 128)))
             break
-    for k in ("BW_grow_vine_01_burst0002", "BW_grow_vine_01_burst0000", "BW_grow_vine_010002"):
-        if k in vine_sps:
-            bar_items.append(("vine_damaged", fit_max(vine_sps[k], 128)))
+    else:
+        print("  MISS barrier sprite: vine_wall")
+    for k in ("moss_wall_vine_growth", "Moss_Thick_Vine_right0000"):
+        if k in aspid_sps:
+            bar_items.append(("vine_damaged", fit_max(aspid_sps[k], 128)))
             break
+    else:
+        print("  MISS barrier sprite: vine_damaged")
     write_both("ss_barrier.spr", bar_items, maxsize=256)
 
-    # 8. ss_collectables.spr (official collectible icons + shiny_0..7 glint frames)
+    # 8. ss_collectables.spr (REAL official world sprites: moss_berry_fruit0000 + ground_plink_smaller0010 + shiny_0..7)
     inv_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/inventory.spriteatlas.bundle")
     col_items = []
+    if "moss_berry_fruit0000" in core_sps:
+        col_items.append(("moss_berry", fit_max(core_sps["moss_berry_fruit0000"], 32)))
+    elif "I_moss_berry" in inv_sps:
+        col_items.append(("moss_berry", fit_max(inv_sps["I_moss_berry"], 28)))
+        print("  WARN fallback moss_berry -> I_moss_berry")
+    else:
+        print("  MISS collectable sprite: moss_berry")
     collect_map = [
-        ("moss_berry",     ("I_moss_berry", "I_moss_berry_tiny"), 24),
         ("rosary_bundle",  ("I_rosary_necklace_0002_1_frayed", "I_rosary_icon_clean"), 26),
         ("shard_bundle",   ("I_shell_shard_icon_large", "Shell_shard_icon"), 24),
         ("memory_locket",  ("Hornet_icon_0005_R_saint_locket",), 26),
@@ -362,6 +373,17 @@ def main():
             print(f"  MISS collectable sprite: {dst} ({candidates})")
 
     shiny_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/shiny_item_anims.spriteatlas.bundle")
+    def _fit_shiny(src_im):
+        im = src_im.convert("RGBA")
+        w, h = im.size
+        if max(w, h) > 36:
+            sc = 36.0 / max(w, h)
+            im = im.resize((max(1, int(round(w * sc))), max(1, int(round(h * sc)))), Image.LANCZOS)
+        return im
+    if "ground_plink_smaller0010" in shiny_sps:
+        col_items.append(("shiny_idle", _fit_shiny(shiny_sps["ground_plink_smaller0010"])))
+    else:
+        print("  MISS shiny sprite: ground_plink_smaller0010 (shiny_idle)")
     shiny_keys = [
         "ground_plink_smaller0000",
         "ground_plink_smaller0002",
@@ -374,15 +396,10 @@ def main():
     ]
     for idx, sk in enumerate(shiny_keys):
         if sk in shiny_sps:
-            im = shiny_sps[sk].convert("RGBA")
-            w, h = im.size
-            if max(w, h) > 32:
-                sc = 32.0 / max(w, h)
-                im = im.resize((max(1, int(round(w * sc))), max(1, int(round(h * sc)))), Image.LANCZOS)
-            col_items.append((f"shiny_{idx}", im))
+            col_items.append((f"shiny_{idx}", _fit_shiny(shiny_sps[sk])))
         else:
             print(f"  MISS shiny sprite: {sk}")
-    write_both("ss_collectables.spr", col_items, maxsize=256)
+    write_both("ss_collectables.spr", col_items, maxsize=512)
 
 
 if __name__ == "__main__":
