@@ -39,6 +39,7 @@ REQUIRED_PIPELINE_SCRIPTS = [
     "ss_build_hornet.py",
     "ss_build_enemies.py",
     "ss_build_world_enemies.py",
+    "ss_extract_collectables.py",
     "ss_build_orig_ui.py",
     "ss_build_hud_silk.py",
     "ss_build_extra_sprites.py",
@@ -393,6 +394,7 @@ def main() -> None:
     run_stage(pipe_dir, "ss_build_hornet.py", env, "[4/7] Building Hornet sprite sheet (knight.spr)")
     run_stage(pipe_dir, "ss_build_enemies.py", env, "[4/7] Building core enemy sprites (enemies.spr)")
     run_stage(pipe_dir, "ss_build_world_enemies.py", env, "[4/7] Building world enemy sprites (enemies_world.spr)", optional=True)
+    run_stage(pipe_dir, "ss_extract_collectables.py", env, "[4/7] Extracting all world collectibles (pickups.txt)")
     run_stage(pipe_dir, "ss_build_orig_ui.py", env, "[4/7] Building original UI sprites (ss_ui.spr)")
     run_stage(pipe_dir, "ss_build_hud_silk.py", env, "[4/7] Building HUD silk spool sprites (ss_hud_silk.spr)")
     run_stage(pipe_dir, "ss_build_extra_sprites.py", env, "[4/7] Building cocoon & extra UI sprites")

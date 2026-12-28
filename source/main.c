@@ -466,7 +466,7 @@ typedef struct { float x, y; int kind, hp, lastSwing; float flashT; bool broken;
 #define MAX_WATERS   16
 #define MAX_BENCHES  4
 #define MAX_GRASS    32
-#define MAX_PICKUPS  8
+#define MAX_PICKUPS  32
 #define MAX_PLATS    128
 #define MAX_LADDERS  16
 #define MAX_SPOOLS   16
@@ -521,6 +521,33 @@ static const char *save_path(void) {
     return "sdmc:/3ds/ss3ds/save.dat";
 #endif
 }
+
+// Session persistence for collected world items (mossberries, relics, lockets, bundles, etc.)
+#define MAX_COLLECTED_LOG 256
+typedef struct { char room[48]; char kind[32]; int rx, ry; } CollectedEntry;
+static CollectedEntry g_collectedLog[MAX_COLLECTED_LOG];
+static int g_nCollectedLog = 0;
+
+static bool pickup_was_collected(const char *room, const char *kind, float x, float y) {
+    int rx = (int)floorf(x + 0.5f), ry = (int)floorf(y + 0.5f);
+    for (int i = 0; i < g_nCollectedLog; i++) {
+        if (g_collectedLog[i].rx == rx && g_collectedLog[i].ry == ry &&
+            !strcmp(g_collectedLog[i].room, room) && !strcmp(g_collectedLog[i].kind, kind))
+            return true;
+    }
+    return false;
+}
+
+static void pickup_mark_collected(const char *room, const char *kind, float x, float y) {
+    if (pickup_was_collected(room, kind, x, y) || g_nCollectedLog >= MAX_COLLECTED_LOG) return;
+    CollectedEntry *e = &g_collectedLog[g_nCollectedLog++];
+    snprintf(e->room, sizeof e->room, "%s", room);
+    snprintf(e->kind, sizeof e->kind, "%s", kind);
+    e->rx = (int)floorf(x + 0.5f);
+    e->ry = (int)floorf(y + 0.5f);
+}
+
+static void unlock_pickup_kind(const char *kind);
 
 static bool save_bench_load(void);
 static void save_bench_store(const char *room, float bx, float by);
@@ -682,7 +709,7 @@ static bool room_load(Room *r, const char *id) {
         while (r->npickups < MAX_PICKUPS && fscanf(pf, "%39s %31s %f %f", rn, pk, &px, &py) == 4) {
             if (!strcmp(rn, id)) {
                 Pickup *u = &r->pickups[r->npickups++];
-                u->x = px; u->y = py; u->collected = false;
+                u->x = px; u->y = py; u->collected = pickup_was_collected(id, pk, px, py);
                 snprintf(u->kind, sizeof u->kind, "%s", pk);
             }
         }
@@ -2900,6 +2927,20 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                 burst_parts(R.grass[i].x, R.grass[i].y + 0.5f, 8, 5.5f, 0.42f, 2.4f, 14.0f, 115, 210, 95);
             }
         }
+        // Knock down & collect nearby moss_berry with needle slash!
+        for (int i = 0; i < R.npickups; i++) {
+            if (!R.pickups[i].collected && !strcmp(R.pickups[i].kind, "moss_berry") &&
+                fabsf(R.pickups[i].x - sx) < 2.8f && fabsf(R.pickups[i].y - sy) < 2.8f) {
+                R.pickups[i].collected = true;
+                pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
+                unlock_pickup_kind(R.pickups[i].kind);
+                ss_audio_sfx("bind");
+                burst_parts(R.pickups[i].x, R.pickups[i].y + 0.5f, 16, 6.0f, 0.50f, 2.8f, 6.0f, 145, 235, 110);
+#ifdef __HOST__
+                HMET.pickupsCollected++;
+#endif
+            }
+        }
     }
 
     if (P.silkDashT > 0) {
@@ -3537,22 +3578,37 @@ static void draw_top(void) {
         }
     }
     for (int i = 0; i < g_nEnemies; i++) draw_enemy(&g_enemies[i], cx, cy);
-    // Draw uncollected ability/crest pickups in this room (glowing white silk wisp, zero menu icon placeholders!)
+    // Draw uncollected ability/crest pickups & world collectibles (authentic baked sprite shines through subtle glow!)
     for (int i = 0; i < R.npickups; i++) {
         if (R.pickups[i].collected) continue;
+        const char *pk = R.pickups[i].kind;
+        bool isAbility = (!strncmp(pk, "has", 3) || !strncmp(pk, "skill_", 6));
+        bool isBerry = !strcmp(pk, "moss_berry");
         float px = (R.pickups[i].x - cx) * PPU + TOP_W / 2.0f;
-        float py = (cy - R.pickups[i].y - 1.0f) * PPU + TOP_H / 2.0f + sinf(g_uiClock * 3.5f + i) * 3.0f;
-        draw_glow(px, py, 0.54f, 0.58f + 0.10f * sinf(g_uiClock * 5.0f), 255, 250, 232, 165);
-        hud_silk_draw("bind_orb_5", px, py, 0.52f + 0.05f * sinf(g_uiClock * 5.0f));
-        if (fabsf(P.x - R.pickups[i].x) < 2.6f && fabsf(P.y - R.pickups[i].y) < 2.8f && !D.open) {
-            const char *ph = !strcmp(R.pickups[i].kind, "spool_fragment")
-                ? ((g_lang == LANG_ZH) ? "↑ 拾取线轴碎片" : (g_lang == LANG_ES ? "↑ Fragmento de carrete" : "↑ Spool Fragment"))
-                : !strcmp(R.pickups[i].kind, "mask_shard")
-                ? ((g_lang == LANG_ZH) ? "↑ 拾取面具碎片" : (g_lang == LANG_ES ? "↑ Fragmento de máscara" : "↑ Mask Shard"))
-                : !strcmp(R.pickups[i].kind, "needle_upgrade")
-                ? ((g_lang == LANG_ZH) ? "↑ 强化骨针" : (g_lang == LANG_ES ? "↑ Mejorar aguja" : "↑ Upgrade Needle"))
+        float py = (cy - R.pickups[i].y - (isAbility ? 1.0f : 0.35f)) * PPU + TOP_H / 2.0f + sinf(g_uiClock * 3.5f + i) * (isAbility ? 3.0f : 1.5f);
+        float pulse = 0.52f + 0.10f * sinf(g_uiClock * 5.0f + i);
+        if (isAbility) {
+            draw_glow(px, py, 0.54f, pulse + 0.06f, 255, 250, 232, 165);
+            hud_silk_draw("bind_orb_5", px, py, 0.52f + 0.05f * sinf(g_uiClock * 5.0f));
+        } else if (isBerry) {
+            draw_glow(px, py, 0.44f, pulse, 155, 245, 115, 125);
+        } else {
+            draw_glow(px, py, 0.38f, pulse, 255, 236, 175, 115);
+        }
+        if (fabsf(P.x - R.pickups[i].x) < 2.8f && fabsf(P.y - R.pickups[i].y) < 3.0f && !D.open) {
+            const char *ph =
+                isBerry ? ((g_lang == LANG_ZH) ? "Y 砍落 / ↑ 拾取苔莓" : (g_lang == LANG_ES ? "Y/↑ Baya de musgo" : "Y/↑ Mossberry"))
+                : !strcmp(pk, "spool_fragment") ? ((g_lang == LANG_ZH) ? "↑ 拾取线轴碎片" : (g_lang == LANG_ES ? "↑ Fragmento de carrete" : "↑ Spool Fragment"))
+                : !strcmp(pk, "mask_shard")     ? ((g_lang == LANG_ZH) ? "↑ 拾取面具碎片" : (g_lang == LANG_ES ? "↑ Fragmento de máscara" : "↑ Mask Shard"))
+                : !strcmp(pk, "needle_upgrade") ? ((g_lang == LANG_ZH) ? "↑ 强化骨针" : (g_lang == LANG_ES ? "↑ Mejorar aguja" : "↑ Upgrade Needle"))
+                : !strcmp(pk, "memory_locket")  ? ((g_lang == LANG_ZH) ? "↑ 拾取记忆挂坠" : (g_lang == LANG_ES ? "↑ Medallón de memoria" : "↑ Memory Locket"))
+                : !strcmp(pk, "craftmetal")     ? ((g_lang == LANG_ZH) ? "↑ 拾取工艺金属" : (g_lang == LANG_ES ? "↑ Metal artesanal" : "↑ Craftmetal"))
+                : !strcmp(pk, "simple_key")     ? ((g_lang == LANG_ZH) ? "↑ 拾取简单钥匙" : (g_lang == LANG_ES ? "↑ Llave simple" : "↑ Simple Key"))
+                : !strcmp(pk, "rosary_bundle")  ? ((g_lang == LANG_ZH) ? "↑ 拾取念珠串" : (g_lang == LANG_ES ? "↑ Sarta de rosarios" : "↑ Rosary Bundle"))
+                : !strcmp(pk, "shard_bundle")   ? ((g_lang == LANG_ZH) ? "↑ 拾取碎片包" : (g_lang == LANG_ES ? "↑ Paquete de fragmentos" : "↑ Shard Bundle"))
+                : !strcmp(pk, "relic")          ? ((g_lang == LANG_ZH) ? "↑ 拾取遗物" : (g_lang == LANG_ES ? "↑ Reliquia" : "↑ Relic"))
                 : ((g_lang == LANG_ZH) ? "↑ 习得能力" : (g_lang == LANG_ES ? "↑ Obtener" : "↑ Acquire"));
-            zh_draw_centered(ph, px, py - 24.0f, 0.48f, C2D_Color32(255, 248, 225, 255));
+            zh_draw_centered(ph, px, py - 24.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
         }
     }
     // Draw active Silk Skill projectiles (Silkspear / Pale Nails)
@@ -4336,6 +4392,26 @@ static void unlock_pickup_kind(const char *kind) {
         snprintf(g_shopMsg, sizeof g_shopMsg, "苍白之油锻造！织针伤害 → %d", P.nailDamage);
         g_upgPopKind = 4; g_upgPopT = 3.0f;
         snprintf(g_upgPopTitle, sizeof g_upgPopTitle, "苍白之油锻造！伤害 → %d", P.nailDamage);
+    } else if (!strcmp(kind, "moss_berry")) {
+        P.rosaries += 15;
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得苔莓！(+15 念珠)" : (g_lang == LANG_ES ? "¡Baya de musgo! (+15 rosarios)" : "Mossberry collected! (+15 Rosaries)"));
+    } else if (!strcmp(kind, "memory_locket")) {
+        P.rosaries += 25;
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得记忆挂坠！(+25 念珠)" : (g_lang == LANG_ES ? "¡Medallón de memoria! (+25 rosarios)" : "Memory Locket! (+25 Rosaries)"));
+    } else if (!strcmp(kind, "craftmetal")) {
+        P.shards += 25;
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得工艺金属！(+25 碎片)" : (g_lang == LANG_ES ? "¡Metal artesanal! (+25 fragmentos)" : "Craftmetal! (+25 Shards)"));
+    } else if (!strcmp(kind, "simple_key")) {
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得简单钥匙！" : (g_lang == LANG_ES ? "¡Llave simple obtenida!" : "Simple Key obtained!"));
+    } else if (!strcmp(kind, "rosary_bundle")) {
+        P.rosaries += 40;
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得念珠串 (+40)" : (g_lang == LANG_ES ? "¡Sarta de rosarios (+40)!" : "Rosary Bundle (+40)"));
+    } else if (!strcmp(kind, "shard_bundle")) {
+        P.shards += 30;
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得兽骨碎片 (+30)" : (g_lang == LANG_ES ? "¡Fragmentos de hueso (+30)!" : "Shard Bundle (+30)"));
+    } else if (!strcmp(kind, "relic")) {
+        P.rosaries += 60;
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得遗物！(+60 念珠)" : (g_lang == LANG_ES ? "¡Reliquia obtenida! (+60 rosarios)" : "Relic obtained! (+60 Rosaries)"));
     } else {
         g_upgPopKind = !strncmp(kind, "skill_", 6) ? 3 : 4;
         g_upgPopT = 3.0f;
@@ -4690,8 +4766,9 @@ int main(void) {
                     if (down & KEY_DUP) {
                         bool acted = false;
                         for (int i = 0; i < R.npickups; i++) {
-                            if (!R.pickups[i].collected && fabsf(P.x - R.pickups[i].x) < 2.6f && fabsf(P.y - R.pickups[i].y) < 2.8f) {
+                            if (!R.pickups[i].collected && fabsf(P.x - R.pickups[i].x) < 2.8f && fabsf(P.y - R.pickups[i].y) < 3.0f) {
                                 R.pickups[i].collected = true;
+                                pickup_mark_collected(R.id, R.pickups[i].kind, R.pickups[i].x, R.pickups[i].y);
                                 unlock_pickup_kind(R.pickups[i].kind);
                                 ss_audio_sfx("bind");
                                 burst_parts(R.pickups[i].x, R.pickups[i].y + 1.0f, 18, 6.0f, 0.50f, 2.8f, -2.0f, 255, 250, 235);
