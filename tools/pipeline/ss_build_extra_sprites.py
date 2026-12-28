@@ -44,6 +44,18 @@ def fit_max(im: Image.Image, max_dim: int) -> Image.Image:
     return im
 
 
+def fit_box(im: Image.Image, max_w: int, max_h: int) -> Image.Image:
+    im = im.convert("RGBA")
+    bbox = im.getbbox()
+    if bbox:
+        im = im.crop(bbox)
+    w, h = im.size
+    sc = min(max_w / max(1, w), max_h / max(1, h), 1.0)
+    if sc < 1.0:
+        im = im.resize((max(1, int(round(w * sc))), max(1, int(round(h * sc)))), Image.LANCZOS)
+    return im
+
+
 def load_bundle_sprites(rel_path: str) -> dict:
     p = os.path.join(AA_DIR, rel_path)
     out = {}
@@ -243,31 +255,95 @@ def main():
         os.makedirs(os.path.dirname(hd_p), exist_ok=True)
         shutil.copy2(sd_p, hd_p)
 
-    # 3. ss_title.spr (title_logo, title_fleur, title_bg)
+    # 3. ss_title.spr (title_logo_en, title_logo_zh, title_fleur, authentic composited title_bg)
     title_items = []
-    title_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/title.spriteatlas.bundle")
-    if "title_chinese" in title_sps:
-        title_items.append(("title_logo", fit_max(title_sps["title_chinese"], 260)))
+    tex_menu_sps = load_bundle_sprites("textures_assets_menu.bundle")
+    title_zh_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/title.spriteatlas.bundle")
+    menu_art_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/menu.spriteatlas.bundle")
+    fleur_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/titlefleurs.spriteatlas.bundle")
+
+    if "title_large" in tex_menu_sps:
+        title_items.append(("title_logo_en", fit_box(tex_menu_sps["title_large"], 250, 86)))
+    else:
+        print("  MISS title sprite: title_logo_en (title_large)")
+
+    if "title_chinese" in title_zh_sps:
+        title_items.append(("title_logo_zh", fit_box(title_zh_sps["title_chinese"], 230, 88)))
     else:
         menu_sps = load_bundle_sprites("scenes_scenes_scenes/menu_title.bundle")
         for k in ("title_chinese_traditional_chinese_large",):
             if k in menu_sps:
-                title_items.append(("title_logo", fit_max(menu_sps[k], 260)))
+                title_items.append(("title_logo_zh", fit_box(menu_sps[k], 230, 88)))
                 break
-    fleur_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/titlefleurs.spriteatlas.bundle")
-    for k in ("Hornet_Title_Fleur_bot0004", "Hornet_Title_Fleur_bot0000", "COS_title_fleur_bot0004", "COS_title_fleur_bot0000"):
-        if k in fleur_sps:
-            title_items.append(("title_fleur", fit_max(fleur_sps[k], 220)))
-            break
-    bg_im = Image.new("RGBA", (120, 120), (0, 0, 0, 255))
-    bg_px = bg_im.load()
-    for yy in range(120):
-        for xx in range(120):
-            dx = (xx - 60.0) / 60.0
-            dy = (yy - 60.0) / 60.0
-            t = min(1.0, math.sqrt(dx * dx + dy * dy))
-            bg_px[xx, yy] = (int(68 * (1.0 - t * 0.78)), int(14 * (1.0 - t * 0.80)), int(22 * (1.0 - t * 0.75)), 255)
-    title_items.append(("title_bg", bg_im))
+        else:
+            print("  MISS title sprite: title_logo_zh")
+
+    if "credits fleur" in tex_menu_sps:
+        title_items.append(("title_fleur", fit_box(tex_menu_sps["credits fleur"], 210, 18)))
+    else:
+        for k in ("Hornet_Title_Fleur_bot0004", "Hornet_Title_Fleur_bot0000", "COS_title_fleur_bot0004", "COS_title_fleur_bot0000"):
+            if k in fleur_sps:
+                title_items.append(("title_fleur", fit_box(fleur_sps[k], 210, 18)))
+                break
+        else:
+            print("  MISS title sprite: title_fleur")
+
+    # Authentic 400x240 composited Silksong Boneforest title backdrop (scaled to 256x154 to fit 512x512 atlas!)
+    bg_full = Image.new("RGBA", (400, 240), (10, 4, 7, 255))
+    bpx = bg_full.load()
+    for yy in range(240):
+        t = yy / 239.0
+        if t < 0.55:
+            u = t / 0.55
+            r, g, b = int(14 + 20 * u), int(6 + 4 * u), int(10 + 6 * u)
+        else:
+            u = (t - 0.55) / 0.45
+            r, g, b = int(34 - 26 * u), int(10 - 6 * u), int(16 - 9 * u)
+        for xx in range(400):
+            # Subtle horizontal crimson glow near center
+            hx = abs(xx - 200.0) / 200.0
+            boost = int(max(0.0, 1.0 - hx * 1.1) * max(0.0, 1.0 - abs(t - 0.42) * 2.2) * 22)
+            bpx[xx, yy] = (min(255, r + boost), min(255, g + boost // 4), min(255, b + boost // 3), 255)
+
+    def _darken(im: Image.Image, factor: float) -> Image.Image:
+        out = im.convert("RGBA").copy()
+        px = out.load()
+        for yy in range(out.height):
+            for xx in range(out.width):
+                rr, gg, bb, aa = px[xx, yy]
+                if aa:
+                    px[xx, yy] = (int(rr * factor), int(gg * factor), int(bb * factor), aa)
+        return out
+
+    if "Hornet_title_screen_surface" in menu_art_sps:
+        surf = menu_art_sps["Hornet_title_screen_surface"].convert("RGBA")
+        sh = max(1, int(round(surf.height * (400.0 / surf.width))))
+        surf = _darken(surf.resize((400, sh), Image.LANCZOS), 0.72)
+        bg_full.alpha_composite(surf, (0, 240 - sh + 28))
+    if "Hornet_title_screen_boneforest_0000_bone_cliff_01" in menu_art_sps:
+        cliff = menu_art_sps["Hornet_title_screen_boneforest_0000_bone_cliff_01"].convert("RGBA")
+        cw = 210
+        ch = max(1, int(round(cliff.height * (cw / cliff.width))))
+        cliff = _darken(cliff.resize((cw, ch), Image.LANCZOS), 0.78)
+        bg_full.alpha_composite(cliff, (-18, 240 - ch + 18))
+    if "Hornet_title_screen_boneforest_0003_hornet_needle" in menu_art_sps:
+        ndl = menu_art_sps["Hornet_title_screen_boneforest_0003_hornet_needle"].convert("RGBA")
+        nh = 215
+        nw = max(1, int(round(ndl.width * (nh / ndl.height))))
+        ndl = _darken(ndl.resize((nw, nh), Image.LANCZOS), 0.88)
+        bg_full.alpha_composite(ndl, (318, 240 - nh + 8))
+
+    # Soft dark scrim over center-bottom (y=105..235) for crisp white menu readability
+    scrim = Image.new("RGBA", (400, 240), (0, 0, 0, 0))
+    spx = scrim.load()
+    for yy in range(95, 240):
+        vy = min(1.0, (yy - 95) / 55.0)
+        for xx in range(400):
+            vx = max(0.0, 1.0 - abs(xx - 200.0) / 185.0)
+            al = int(125 * vy * (0.45 + 0.55 * vx))
+            spx[xx, yy] = (6, 3, 6, al)
+    bg_full.alpha_composite(scrim, (0, 0))
+    title_items.append(("title_bg", bg_full.resize((256, 154), Image.LANCZOS)))
     write_both("ss_title.spr", title_items, maxsize=512)
 
     # 4. ss_maps.spr (map_tut01, map_tut02, map_tut03, map_bonetown)

@@ -4702,56 +4702,65 @@ static void draw_title_screen(void) {
         if (a > 0.0f) C2D_DrawRectSolid(0, 0, 0.95f, TOP_W, TOP_H, C2D_Color32(0, 0, 0, (u8)(a * 255.0f)));
         return;
     }
-    /* Authentic Hollow Knight: Silksong Title Screen using official textures_assets_menu.bundle assets! */
-    C2D_DrawRectSolid(0, 0, 0.0f, TOP_W, TOP_H, C2D_Color32(10, 4, 8, 255));
+    /* Authentic Hollow Knight: Silksong Title Screen using official Boneforest & title_large/title_chinese art */
+    C2D_DrawRectSolid(0, 0, 0.0f, TOP_W, TOP_H, C2D_Color32(10, 4, 7, 255));
     int fBg = spr_named(&S_TITLE, "title_bg");
     if (fBg >= 0) {
         const Frame *bf = &S_TITLE.frames[fBg];
-        C2D_ImageTint bt;
-        C2D_PlainImageTint(&bt, C2D_Color32(215, 75, 85, 130), 0.35f);
-        C2D_DrawImageAt(bf->img, 0, 0, 0.05f, &bt, (float)TOP_W / bf->w, (float)TOP_H / bf->h);
+        C2D_DrawImageAt(bf->img, 0, 0, 0.05f, NULL, (float)TOP_W / bf->w, (float)TOP_H / bf->h);
     }
-    ui_draw_sc("inv_bg_glow", TOP_W / 2.0f, 68, 1.85f);
     /* Subtle drifting crimson & white silk embers */
     set_additive(true);
-    for (int i = 0; i < 14; i++) {
-        float t = fmodf(g_uiClock * (0.18f + (i % 4) * 0.06f) + i * 0.17f, 1.0f);
-        float ex = fmodf(i * 37.3f + sinf(g_uiClock * 0.8f + i) * 18.0f + 400.0f, 400.0f);
+    for (int i = 0; i < 10; i++) {
+        float t = fmodf(g_uiClock * (0.14f + (i % 4) * 0.04f) + i * 0.21f, 1.0f);
+        float ex = fmodf(i * 43.7f + sinf(g_uiClock * 0.7f + i) * 14.0f + 400.0f, 400.0f);
         float ey = TOP_H * (1.0f - t);
-        u8 al = (u8)(sinf(t * 3.14159f) * 145.0f);
-        draw_glow(ex, ey, 0.12f, 0.16f + (i & 1) * 0.08f, 255, (i & 1) ? 140 : 230, (i & 1) ? 120 : 225, al);
+        u8 al = (u8)(sinf(t * 3.14159f) * 95.0f);
+        draw_glow(ex, ey, 0.12f, 0.11f + (i & 1) * 0.04f, 255, (i & 1) ? 165 : 235, (i & 1) ? 145 : 230, al);
     }
     set_additive(false);
 
-    /* Official Silksong title_large logo + ornate credits fleur */
-    int fLogo = spr_named(&S_TITLE, "title_logo");
+    /* Language-matched official Silksong title logo + ornate credits fleur */
+    int fLogo = spr_named(&S_TITLE, g_lang == LANG_ZH ? "title_logo_zh" : "title_logo_en");
+    if (fLogo < 0) fLogo = spr_named(&S_TITLE, "title_logo");
     if (fLogo >= 0) {
-        spr_draw(&S_TITLE, fLogo, TOP_W / 2.0f, 62.0f, false);
+        spr_draw(&S_TITLE, fLogo, TOP_W / 2.0f, 52.0f, false);
     } else {
-        ui_draw_sc("crest_0", TOP_W / 2.0f, 44, 0.95f);
-        zh_draw_centered("HOLLOW KNIGHT: SILKSONG", TOP_W / 2.0f, 70, 0.72f, C2D_Color32(255, 245, 240, 255));
+        ui_draw_sc("crest_0", TOP_W / 2.0f, 42, 0.90f);
+        zh_draw_centered("HOLLOW KNIGHT: SILKSONG", TOP_W / 2.0f, 68, 0.68f, C2D_Color32(255, 245, 240, 255));
     }
     int fFleur = spr_named(&S_TITLE, "title_fleur");
-    if (fFleur >= 0) spr_draw(&S_TITLE, fFleur, TOP_W / 2.0f, 126.0f, false);
-    else ui_draw_sc("inv_divider", TOP_W / 2.0f, 126.0f, 1.65f);
+    if (fFleur >= 0) spr_draw(&S_TITLE, fFleur, TOP_W / 2.0f, 104.0f, false);
+    else ui_draw_sc("inv_divider", TOP_W / 2.0f, 104.0f, 1.55f);
 
-    /* Official MainMenu.txt items in ZH/EN/ES */
+    /* Clean 4-item main menu with dedicated live Language selector */
     const char *items[4];
-    char optLine[80];
-    snprintf(optLine, sizeof optLine, "%s · %s", ss_tr("MainMenu", "MAIN_OPTIONS"), ss_lang_name(g_lang));
-    items[0] = ss_tr("MainMenu", "MAIN_START");
+    char langLine[80];
+    if (g_lang == LANG_ZH)      snprintf(langLine, sizeof langLine, "语言：◀ %s ▶", ss_lang_name(g_lang));
+    else if (g_lang == LANG_ES) snprintf(langLine, sizeof langLine, "Idioma: ◀ %s ▶", ss_lang_name(g_lang));
+    else                        snprintf(langLine, sizeof langLine, "Language: ◀ %s ▶", ss_lang_name(g_lang));
+
+    items[0] = g_hasSave
+        ? ((g_lang == LANG_ZH) ? "继续游戏" : (g_lang == LANG_ES ? "Continuar" : "Continue"))
+        : ss_tr("MainMenu", "MAIN_START");
     items[1] = ss_tr("MainMenu", "MAIN_EXTRAS");
-    items[2] = optLine;
+    items[2] = langLine;
     items[3] = ss_tr("MainMenu", "MAIN_QUIT");
+
     for (int i = 0; i < 4; i++) {
-        float y = 138.0f + i * 22.0f;
+        float y = 120.0f + i * 22.0f;
         if (i == g_titleSel) {
+            C2D_DrawRectSolid(88.0f, y - 2.0f, 0.30f, TOP_W - 176.0f, 18.0f, C2D_Color32(95, 24, 34, 130));
             float p = 0.62f + 0.06f * sinf(g_uiClock * 7.0f);
-            ui_draw_sc("inv_cursor", 112, y + 8, p);
+            ui_draw_sc("inv_cursor", 100.0f, y + 7.0f, p);
         }
-        zh_draw_centered(items[i], TOP_W / 2.0f, y, 0.54f,
-                         i == g_titleSel ? C2D_Color32(255, 248, 240, 255) : C2D_Color32(175, 168, 178, 215));
+        zh_draw_centered(items[i], TOP_W / 2.0f, y, 0.52f,
+                         i == g_titleSel ? C2D_Color32(255, 250, 242, 255) : C2D_Color32(185, 178, 186, 215));
     }
+    const char *hint = (g_lang == LANG_ZH)
+        ? "↑/↓ 选择 · A 确认 · ◀/▶ 或 L/R 切换语言"
+        : (g_lang == LANG_ES ? "↑/↓ Elegir · A Aceptar · ◀/▶ o L/R Idioma" : "↑/↓ Select · A Confirm · ◀/▶ or L/R Language");
+    zh_draw_centered(hint, TOP_W / 2.0f, 216.0f, 0.38f, C2D_Color32(195, 185, 188, 195));
 }
 
 typedef struct { const char *zh, *en, *es; int kind; const char *target; int act; } ChapEntry;
@@ -5188,8 +5197,10 @@ int main(void) {
             } else {
             if (down & KEY_DUP) g_titleSel = (g_titleSel + 3) % 4;
             if (down & KEY_DDOWN) g_titleSel = (g_titleSel + 1) % 4;
-            if (g_titleSel == 2 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A))) {
-                ss_lang_set((SsLang)((g_lang + ((down & KEY_DLEFT) ? (LANG_COUNT - 1) : 1)) % LANG_COUNT));
+            if ((down & (KEY_L | KEY_R)) || (g_titleSel == 2 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A)))) {
+                int step = (down & (KEY_DLEFT | KEY_L)) ? (LANG_COUNT - 1) : 1;
+                ss_lang_set((SsLang)((g_lang + step) % LANG_COUNT));
+                ss_audio_sfx("hit");
             } else if (down & KEY_A) {
                 if (g_titleSel == 0) {
                     if (g_hasSave && save_bench_load()) {
