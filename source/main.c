@@ -462,6 +462,9 @@ typedef struct { float x, y0, y1; } LadderBox;
 typedef struct { float x, y; bool broken; } SilkSpool;
 typedef struct { float x0, y0, x1, y1; int hp, maxHp, kind, lastSwing; float flashT; bool broken; } Barrier;
 typedef struct { float x, y; int kind, hp, lastSwing; float flashT; bool broken; } RoomProp;
+typedef struct { float x0, y0, x1, y1; int kind; } HazardBox;
+typedef struct { float x0, y0, x1, y1; } UpdraftBox;
+typedef struct { float x, y; int kind, hp; bool triggered; } MechObj;
 
 #define MAX_WATERS   16
 #define MAX_BENCHES  4
@@ -472,6 +475,9 @@ typedef struct { float x, y; int kind, hp, lastSwing; float flashT; bool broken;
 #define MAX_SPOOLS   16
 #define MAX_BARRIERS 16
 #define MAX_PROPS    48
+#define MAX_HAZARDS  48
+#define MAX_UPDRAFTS 16
+#define MAX_MECHS    24
 
 typedef struct {
     char id[48];
@@ -489,7 +495,7 @@ typedef struct {
     // Official Unity SceneManager color/filter parameters (from SSM2)
     float dc[4], hl[4], inten, sat;
     // Real water surfaces, RestBenches, cuttable grass props, pickups, one-way platforms, ladders, silk spools, barriers & small room props
-    int nwaters, nbenches, ngrass, npickups, nplats, nladders, nspools, nbarriers, nprops;
+    int nwaters, nbenches, ngrass, npickups, nplats, nladders, nspools, nbarriers, nprops, nhazards, nupdrafts, nmechs;
     WaterBox waters[MAX_WATERS];
     BenchPos benches[MAX_BENCHES];
     GrassProp grass[MAX_GRASS];
@@ -499,6 +505,9 @@ typedef struct {
     SilkSpool spools[MAX_SPOOLS];
     Barrier barriers[MAX_BARRIERS];
     RoomProp props[MAX_PROPS];
+    HazardBox hazards[MAX_HAZARDS];
+    UpdraftBox updrafts[MAX_UPDRAFTS];
+    MechObj mechs[MAX_MECHS];
 } Room;
 
 static char  g_benchRoom[48] = "tut_01";
@@ -511,6 +520,25 @@ static bool  g_cocoonActive = false;
 static char  g_cocoonRoom[48] = "";
 static float g_cocoonX = 0.0f, g_cocoonY = 0.0f;
 static int   g_cocoonRosaries = 0;
+
+// Safe hazard-respawn anchor, quests, and Bellway Fast Travel
+static float g_safeX = 47.94f, g_safeY = 6.57f;
+static int   g_mossBerries = 0;
+static int   g_fleasRescued = 0;
+static unsigned int g_bellwayMask = 1u; /* bit 0: bellway_01 unlocked */
+static bool  g_bellwayOpen = false;
+static int   g_bellwaySel = 0;
+static const struct { const char *room; const char *zh; const char *en; const char *es; } BELLWAYS[] = {
+    { "bellway_01",       "骸底钟道",   "Bone Bottom Bellway", "Campanario Hueso" },
+    { "bellway_03",       "髓骨洞窟",   "The Marrow Bellway",  "Campanario Médula" },
+    { "bellway_04",       "深坞钟道",   "Deep Docks Bellway",  "Campanario Muelles" },
+    { "bellway_city",     "圣堡钟道",   "Citadel Bellway",     "Campanario Ciudadela" },
+    { "bellway_aqueduct", "水道钟道",   "Aqueduct Bellway",    "Campanario Acueducto" },
+    { "bellway_shadow",   "阴影钟道",   "Bilewater Bellway",   "Campanario Sombrío" },
+    { "bellway_peak",     "费伊山钟道", "Mount Fay Bellway",   "Campanario Fay" },
+    { "bellway_centipede","蜈蚣钟道",   "Deepnest Bellway",    "Campanario Ciempiés" },
+};
+#define NUM_BELLWAYS ((int)(sizeof(BELLWAYS)/sizeof(BELLWAYS[0])))
 
 static const char *save_path(void) {
 #ifdef __HOST__
@@ -756,6 +784,33 @@ static bool room_load(Room *r, const char *id) {
         }
         fclose(prf);
     }
+    FILE *hzf = fopen("romfs:/rooms/hazards.txt", "rb");
+    if (hzf) {
+        char rn[48]; float x0, y0, x1, y1; int kind;
+        while (r->nhazards < MAX_HAZARDS && fscanf(hzf, "%47s %f %f %f %f %d", rn, &x0, &y0, &x1, &y1, &kind) == 6)
+            if (!strcmp(rn, id)) r->hazards[r->nhazards++] = (HazardBox){ x0, y0, x1, y1, kind };
+        fclose(hzf);
+    }
+    FILE *udf = fopen("romfs:/rooms/updrafts.txt", "rb");
+    if (udf) {
+        char rn[48]; float x0, y0, x1, y1;
+        while (r->nupdrafts < MAX_UPDRAFTS && fscanf(udf, "%47s %f %f %f %f", rn, &x0, &y0, &x1, &y1) == 5)
+            if (!strcmp(rn, id)) r->updrafts[r->nupdrafts++] = (UpdraftBox){ x0, y0, x1, y1 };
+        fclose(udf);
+    }
+    FILE *mcf = fopen("romfs:/rooms/mechanisms.txt", "rb");
+    if (mcf) {
+        char rn[48]; int kind; float mx, my;
+        while (r->nmechs < MAX_MECHS && fscanf(mcf, "%47s %d %f %f", rn, &kind, &mx, &my) == 4) {
+            if (!strcmp(rn, id)) {
+                char mk[32]; snprintf(mk, sizeof mk, "mech_%d", kind);
+                bool done = (kind != 3) && pickup_was_collected(id, mk, mx, my);
+                int hp = (kind == 0) ? 2 : 1;
+                r->mechs[r->nmechs++] = (MechObj){ mx, my, kind, hp, done };
+            }
+        }
+        fclose(mcf);
+    }
     return true;
 }
 
@@ -862,6 +917,8 @@ typedef struct {
     /* 6 Silk Skills: 0=Silkspear 1=ThreadStorm 2=CrossStitch 3=Sharpdart 4=RuneRage 5=PaleNails */
     bool hasSilkSkill[6];
     int  activeSilkSkill;
+    int  toolAmmo, activeTool;
+    float fleaBrewT;
     int wallDir, airJumps, jumpSteps, jumpQueue, dashQueue;
     float coyoteT, turnT, dashT, dashCd, slashT, landT, invulnT, recoilT, recoilVx, bindT, bindCd, deathT;
     float wallStickT, wallClingCd, fallTime;
@@ -1388,6 +1445,10 @@ static void enter_room_gate(const char *id, const char *entryGate) {
     P.wallDir = P.airJumps = P.jumpSteps = P.jumpQueue = P.dashQueue = 0;
     P.coyoteT = P.turnT = P.dashT = P.dashCd = P.slashT = P.landT = 0;
     P.wallStickT = P.wallClingCd = P.fallTime = 0;
+    g_safeX = P.x; g_safeY = P.y;
+    for (int bi = 0; bi < NUM_BELLWAYS; bi++) {
+        if (!strcmp(id, BELLWAYS[bi].room)) g_bellwayMask |= (1u << bi);
+    }
     camx = P.x; camy = P.y + 1.5f;
     g_fadeT = 0.30f;
     g_gateCd = 0.85f;
@@ -1411,6 +1472,10 @@ static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     P.wallDir = P.airJumps = P.jumpSteps = P.jumpQueue = P.dashQueue = 0;
     P.coyoteT = P.turnT = P.dashT = P.dashCd = P.slashT = P.landT = 0;
     P.wallStickT = P.wallClingCd = P.fallTime = 0;
+    g_safeX = P.x; g_safeY = P.y;
+    for (int bi = 0; bi < NUM_BELLWAYS; bi++) {
+        if (!strcmp(id, BELLWAYS[bi].room)) g_bellwayMask |= (1u << bi);
+    }
     camx = P.x; camy = P.y + 1.5f;
     g_fadeT = 0.30f;
     g_gateCd = 0.85f;
@@ -1443,6 +1508,9 @@ static void player_init_new_game(void) {
     P.silkMax = PD_INIT_SILK_MAX;
     P.nailDamage = PD_INIT_NAIL_DAMAGE;
     P.rosaries = PD_INIT_GEO;
+    P.toolAmmo = 10;
+    P.activeTool = 0;
+    P.fleaBrewT = 0.0f;
     P.shards = PD_INIT_SHELL_SHARDS;
     P.hasDash = PD_INIT_HAS_DASH != 0;
     P.hasBrolly = PD_INIT_HAS_BROLLY != 0;
@@ -1719,8 +1787,8 @@ static bool save_bench_load(void) {
     if (fscanf(f, "%15s %47s %f %f %d %d %d %d %d %d %d %d %d %d %d %d %d %d %u %u %d %d %d %d %d %d",
                magic, rm, &bx, &by, &hp, &maxHp, &bMaxHp, &silk, &silkMax, &nailDmg,
                &spUp, &spFr, &mSh, &ros, &sh, &cr, &ask, &bdef, &abMask, &tMask,
-               &shopB[0], &shopB[1], &shopB[2], &shopB[3], &shopB[4], &shopB[5]) == 26 && (!strcmp(magic, "SSSV2") || !strcmp(magic, "SSSV3"))) {
-        if (!strcmp(magic, "SSSV3")) {
+               &shopB[0], &shopB[1], &shopB[2], &shopB[3], &shopB[4], &shopB[5]) == 26 && (!strcmp(magic, "SSSV2") || !strcmp(magic, "SSSV3") || !strcmp(magic, "SSSV4"))) {
+        if (!strcmp(magic, "SSSV3") || !strcmp(magic, "SSSV4")) {
             int ca = 0, cr2 = 0; char crm[48] = ""; float cx2 = 0, cy2 = 0;
             if (fscanf(f, "%d %31s %f %f %d", &ca, crm, &cx2, &cy2, &cr2) == 5) {
                 g_cocoonActive = (ca != 0);
@@ -1758,6 +1826,27 @@ static bool save_bench_load(void) {
         for (int k = 0; k < 6; k++) P.hasSilkSkill[k] = (abMask & (1u << (11 + k))) != 0;
         for (int i = 0; i < NUM_TOOLS; i++) TOOLS[i].equipped = (tMask & (1u << i)) != 0;
         for (int i = 0; i < NUM_SHOP_ITEMS && i < 6; i++) SHOP_ITEMS[i].bought = shopB[i];
+        if (!strcmp(magic, "SSSV4")) {
+            int mb = 0, fl = 0, ta = 10, at = 0, ncl = 0;
+            unsigned int bwm = 1u;
+            if (fscanf(f, "%d %d %u %d %d %d", &mb, &fl, &bwm, &ta, &at, &ncl) == 6) {
+                g_mossBerries = mb >= 0 ? mb : 0;
+                g_fleasRescued = fl >= 0 ? fl : 0;
+                g_bellwayMask = bwm | 1u;
+                P.toolAmmo = (ta >= 0 && ta <= 10) ? ta : 10;
+                P.activeTool = (at >= 0 && at < 3) ? at : 0;
+                g_nCollectedLog = 0;
+                for (int ci = 0; ci < ncl && ci < MAX_COLLECTED_LOG; ci++) {
+                    char crm[48], ck[32]; int rx = 0, ry = 0;
+                    if (fscanf(f, "%47s %31s %d %d", crm, ck, &rx, &ry) == 4) {
+                        CollectedEntry *e = &g_collectedLog[g_nCollectedLog++];
+                        snprintf(e->room, sizeof e->room, "%s", crm);
+                        snprintf(e->kind, sizeof e->kind, "%s", ck);
+                        e->rx = rx; e->ry = ry;
+                    }
+                }
+            }
+        }
         g_hasSave = true;
     }
     fclose(f);
@@ -1783,13 +1872,17 @@ static void save_bench_store(const char *room, float bx, float by) {
     for (int i = 0; i < NUM_TOOLS; i++) if (TOOLS[i].equipped) tMask |= (1u << i);
     FILE *f = fopen(save_path(), "wb");
     if (f) {
-        fprintf(f, "SSSV3 %s %.2f %.2f %d %d %d %d %d %d %d %d %d %d %d %d %d %d %u %u %d %d %d %d %d %d %d %s %.2f %.2f %d\n",
+        fprintf(f, "SSSV4 %s %.2f %.2f %d %d %d %d %d %d %d %d %d %d %d %d %d %d %u %u %d %d %d %d %d %d %d %s %.2f %.2f %d\n",
                 g_benchRoom, g_benchX, g_benchY, P.hp, P.maxHp, P.bonusMaxHp, P.silk, P.silkMax, P.nailDamage,
                 P.spoolUpgrades, P.spoolFragments, P.maskShards, P.rosaries, P.shards, g_crest, P.activeSilkSkill,
                 g_bossDefeated ? 1 : 0, abMask, tMask,
                 SHOP_ITEMS[0].bought, SHOP_ITEMS[1].bought, SHOP_ITEMS[2].bought,
                 SHOP_ITEMS[3].bought, SHOP_ITEMS[4].bought, SHOP_ITEMS[5].bought,
                 g_cocoonActive ? 1 : 0, g_cocoonRoom[0] ? g_cocoonRoom : "none", g_cocoonX, g_cocoonY, g_cocoonRosaries);
+        fprintf(f, "%d %d %u %d %d %d\n", g_mossBerries, g_fleasRescued, g_bellwayMask, P.toolAmmo, P.activeTool, g_nCollectedLog);
+        for (int ci = 0; ci < g_nCollectedLog; ci++) {
+            fprintf(f, "%s %s %d %d\n", g_collectedLog[ci].room, g_collectedLog[ci].kind, g_collectedLog[ci].rx, g_collectedLog[ci].ry);
+        }
         fclose(f);
         g_hasSave = true;
         g_saveIconT = 2.0f;
@@ -2075,6 +2168,31 @@ static void spawn_proj(int kind, float x, float y, float vx, float vy, int dmg, 
             g_proj[i] = (Projectile){ true, kind, x, y, vx, vy, life, dmg, P.swingId };
             return;
         }
+    }
+}
+
+static void use_active_red_tool(void) {
+    if (P.dying || P.bindT > 0) return;
+    if (P.activeTool == 2) {
+        if (P.toolAmmo < 2) { snprintf(g_shopMsg, sizeof g_shopMsg, "工具弹药不足"); g_shopMsgT = 1.4f; return; }
+        P.toolAmmo -= 2;
+        P.fleaBrewT = 8.0f;
+        ss_audio_sfx("bind");
+        burst_parts(P.x, P.y + 0.9f, 14, 5.5f, 0.45f, 2.5f, -3.0f, 255, 225, 115);
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "跳蚤酒！移速与攻速提升" : (g_lang == LANG_ES ? "¡Brebaje de pulga!" : "Flea Brew! Speed UP"));
+        g_shopMsgT = 1.8f;
+    } else if (P.activeTool == 1) {
+        if (P.toolAmmo < 1) { snprintf(g_shopMsg, sizeof g_shopMsg, "工具弹药不足"); g_shopMsgT = 1.4f; return; }
+        P.toolAmmo -= 1;
+        ss_audio_sfx("slash");
+        spawn_proj(0, P.x + P.facing * 0.9f, P.y + 0.95f, P.facing * 32.0f, -3.5f, P.nailDamage, 0.55f);
+        spawn_proj(0, P.x + P.facing * 0.9f, P.y + 0.95f, P.facing * 34.0f,  0.0f, P.nailDamage, 0.55f);
+        spawn_proj(0, P.x + P.facing * 0.9f, P.y + 0.95f, P.facing * 32.0f,  3.5f, P.nailDamage, 0.55f);
+    } else {
+        if (P.toolAmmo < 1) { snprintf(g_shopMsg, sizeof g_shopMsg, "工具弹药不足"); g_shopMsgT = 1.4f; return; }
+        P.toolAmmo -= 1;
+        ss_audio_sfx("slash");
+        spawn_proj(0, P.x + P.facing * 0.9f, P.y + 0.95f, P.facing * 35.0f, 0.0f, P.nailDamage, 0.60f);
     }
 }
 
@@ -2909,7 +3027,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
     P.prevSlashHeld = slashHeld;
 
     if ((slashPressed || triggerChargeRelease) && P.slashT <= 0) {
-        P.slashT = CRESTS[g_crest].slashDur; P.turnT = 0; P.swingId++;
+        P.slashT = CRESTS[g_crest].slashDur * (P.fleaBrewT > 0.0f ? 0.72f : 1.0f); P.turnT = 0; P.swingId++;
         P.nextSlashCharged = triggerChargeRelease;
         if (upHeld) play_anim("UpSlash", true);
         else if (downHeld && !P.onGround) play_anim("DownSpike", true);
@@ -2925,6 +3043,62 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             if (!R.grass[i].cut && fabsf(R.grass[i].x - sx) < 2.2f && fabsf(R.grass[i].y - sy) < 2.0f) {
                 R.grass[i].cut = true;
                 burst_parts(R.grass[i].x, R.grass[i].y + 0.5f, 8, 5.5f, 0.42f, 2.4f, 14.0f, 115, 210, 95);
+            }
+        }
+        // Down-slash Spike Pogo Bounce!
+        if (downHeld && !P.onGround) {
+            float dpx = P.x, dpy = P.y - 0.8f;
+            for (int i = 0; i < R.nhazards; i++) {
+                HazardBox *hz = &R.hazards[i];
+                if (hz->kind == 0 && dpx >= hz->x0 - 0.6f && dpx <= hz->x1 + 0.6f && dpy >= hz->y0 - 0.4f && dpy <= hz->y1 + 1.0f) {
+                    P.vy = 17.5f;
+                    P.airJumps = maxAirJumps;
+                    P.jumping = false;
+                    ss_audio_sfx("hit");
+                    burst_parts(dpx, hz->y1 + 0.1f, 10, 6.0f, 0.25f, 2.2f, 10.0f, 255, 252, 235);
+                    break;
+                }
+            }
+        }
+        // Slash interactive mechanisms: Chests (0), Levers (1), Lost Flea cages (4)
+        for (int i = 0; i < R.nmechs; i++) {
+            MechObj *m = &R.mechs[i];
+            if (m->triggered || (m->kind != 0 && m->kind != 1 && m->kind != 4)) continue;
+            if (fabsf(m->x - sx) < 2.6f && fabsf(m->y - sy) < 2.6f) {
+                char mk[32]; snprintf(mk, sizeof mk, "mech_%d", m->kind);
+                m->hp--;
+                ss_audio_sfx("hit");
+                burst_parts(m->x, m->y + 0.5f, 10, 5.5f, 0.35f, 2.4f, 8.0f, 255, 235, 165);
+                if (m->hp <= 0) {
+                    m->triggered = true;
+                    pickup_mark_collected(R.id, mk, m->x, m->y);
+                    if (m->kind == 0) {
+                        P.rosaries += 35;
+                        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "开启宝箱！+35 念珠" : (g_lang == LANG_ES ? "¡Cofre abierto! +35 rosarios" : "Chest opened! +35 Rosaries"));
+                        g_shopMsgT = 2.4f;
+                    } else if (m->kind == 1) {
+                        int bestB = -1; float bestD = 1e9f;
+                        for (int bi = 0; bi < R.nbarriers; bi++) {
+                            if (!R.barriers[bi].broken) {
+                                float bcx = (R.barriers[bi].x0 + R.barriers[bi].x1) * 0.5f;
+                                float bcy = (R.barriers[bi].y0 + R.barriers[bi].y1) * 0.5f;
+                                float d = fabsf(bcx - m->x) + fabsf(bcy - m->y);
+                                if (d < bestD) { bestD = d; bestB = bi; }
+                            }
+                        }
+                        if (bestB >= 0) R.barriers[bestB].broken = true;
+                        ss_audio_sfx("bind");
+                        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "机关已触发！" : (g_lang == LANG_ES ? "¡Palanca activada!" : "Lever activated!"));
+                        g_shopMsgT = 2.2f;
+                    } else if (m->kind == 4) {
+                        g_fleasRescued++;
+                        P.rosaries += 25;
+                        ss_audio_sfx("bind");
+                        snprintf(g_shopMsg, sizeof g_shopMsg, "%s (%d)", (g_lang == LANG_ZH) ? "解救了迷路跳蚤！" : (g_lang == LANG_ES ? "¡Pulga rescatada!" : "Lost Flea rescued!"), g_fleasRescued);
+                        g_shopMsgT = 2.6f;
+                    }
+                }
+                break;
             }
         }
         // Knock down & collect nearby moss_berry with needle slash!
@@ -2959,7 +3133,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         P.vx = P.recoilVx;
         P.vy -= SS_GRAVITY * FIXED_DT;
     } else {
-        P.vx = move * P.effRun;
+        P.vx = move * P.effRun * (P.fleaBrewT > 0.0f ? 1.30f : 1.0f);
         if (P.onGround) { P.coyoteT = 0.10f; P.airJumps = maxAirJumps; P.fallTime = 0; }
         else if (P.coyoteT > 0) P.coyoteT -= FIXED_DT;
 
@@ -3284,7 +3458,48 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
 
     if (P.x < 0.4f) P.x = 0.4f;
     if (P.x > R.w - 0.4f) P.x = R.w - 0.4f;
-    if (P.y < 1) player_reset(R.spawnx, R.spawny);
+    if (P.fleaBrewT > 0.0f) {
+        P.fleaBrewT -= FIXED_DT;
+        if (P.fleaBrewT < 0.0f) P.fleaBrewT = 0.0f;
+    }
+    // Thermal Updrafts (lift Hornet when Float Cloak is open)
+    for (int i = 0; i < R.nupdrafts; i++) {
+        UpdraftBox *ud = &R.updrafts[i];
+        if (P.x >= ud->x0 && P.x <= ud->x1 && P.y >= ud->y0 && P.y <= ud->y1) {
+            if (P.hasBrolly && jumpHeld) {
+                P.vy += 46.0f * FIXED_DT;
+                if (P.vy > 13.5f) P.vy = 13.5f;
+                P.onGround = false;
+            }
+            break;
+        }
+    }
+    // Terrain Hazards damage & smooth safe-ledge respawn
+    bool inHazard = false;
+    for (int i = 0; i < R.nhazards; i++) {
+        HazardBox *hz = &R.hazards[i];
+        if (P.x + 0.25f > hz->x0 && P.x - 0.25f < hz->x1 && P.y + 0.7f > hz->y0 && P.y < hz->y1 - 0.1f) {
+            inHazard = true;
+            if (P.invulnT <= 0.0f && !P.dying) {
+                P.hp -= 1;
+                ss_audio_sfx("hurt");
+                burst_parts(P.x, P.y + 0.6f, 12, 6.0f, 0.35f, 2.5f, 8.0f, hz->kind ? 255 : 230, hz->kind ? 120 : 230, hz->kind ? 40 : 240);
+                if (P.hp <= 0) {
+                    P.hp = 0; P.dying = true; P.deathT = 0.0f;
+                    g_cocoonActive = true; snprintf(g_cocoonRoom, sizeof g_cocoonRoom, "%s", R.id);
+                    g_cocoonX = g_safeX; g_cocoonY = g_safeY; g_cocoonRosaries = P.rosaries; P.rosaries = 0;
+                    ss_audio_sfx("hero_die");
+                } else {
+                    P.x = g_safeX; P.y = g_safeY + 0.2f; P.vx = 0; P.vy = 0; P.invulnT = 1.1f;
+                }
+            }
+            break;
+        }
+    }
+    if (P.onGround && !inHazard && !P.inWater) {
+        g_safeX = P.x; g_safeY = P.y;
+    }
+    if (P.y < 1) player_reset(g_safeX, g_safeY);
     check_room_gates();
 }
 
@@ -3609,6 +3824,29 @@ static void draw_top(void) {
                 : !strcmp(pk, "relic")          ? ((g_lang == LANG_ZH) ? "↑ 拾取遗物" : (g_lang == LANG_ES ? "↑ Reliquia" : "↑ Relic"))
                 : ((g_lang == LANG_ZH) ? "↑ 习得能力" : (g_lang == LANG_ES ? "↑ Obtener" : "↑ Acquire"));
             zh_draw_centered(ph, px, py - 24.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
+        }
+    }
+    // Draw interactive Mechanisms (Chest, Lever, Toll Machine, Wishboard, Lost Flea Cage)
+    for (int i = 0; i < R.nmechs; i++) {
+        MechObj *m = &R.mechs[i];
+        if (m->triggered && m->kind != 3) continue;
+        float mx = (m->x - cx) * PPU + TOP_W / 2.0f;
+        float my = (cy - m->y - 0.5f) * PPU + TOP_H / 2.0f;
+        if (mx < -30 || mx > TOP_W + 30 || my < -30 || my > TOP_H + 30) continue;
+        float pulse = 0.44f + 0.08f * sinf(g_uiClock * 4.0f + i);
+        if (m->kind == 0) draw_glow(mx, my, 0.46f, pulse, 255, 215, 110, 120);
+        else if (m->kind == 1) draw_glow(mx, my, 0.36f, pulse, 220, 235, 255, 100);
+        else if (m->kind == 2) draw_glow(mx, my, 0.44f, pulse, 255, 225, 130, 110);
+        else if (m->kind == 3) draw_glow(mx, my, 0.48f, pulse, 240, 245, 200, 100);
+        else if (m->kind == 4) draw_glow(mx, my, 0.48f, pulse, 255, 245, 175, 135);
+        if (fabsf(P.x - m->x) < 2.8f && fabsf(P.y - m->y) < 3.0f && !D.open && !g_shopOpen && !g_bellwayOpen) {
+            const char *mh =
+                (m->kind == 0) ? ((g_lang == LANG_ZH) ? "Y 砍开宝箱" : (g_lang == LANG_ES ? "Y Abrir cofre" : "Y Open Chest"))
+                : (m->kind == 1) ? ((g_lang == LANG_ZH) ? "Y 扳动拉杆" : (g_lang == LANG_ES ? "Y Palanca" : "Y Pull Lever"))
+                : (m->kind == 2) ? ((g_lang == LANG_ZH) ? "↑ 投币机 (30念珠)" : (g_lang == LANG_ES ? "↑ Peaje (30)" : "↑ Toll (30)"))
+                : (m->kind == 3) ? ((g_lang == LANG_ZH) ? "↑ 许愿板" : (g_lang == LANG_ES ? "↑ Tablón" : "↑ Wishboard"))
+                : ((g_lang == LANG_ZH) ? "Y 解救跳蚤" : (g_lang == LANG_ES ? "Y Rescatar pulga" : "Y Rescue Flea"));
+            zh_draw_centered(mh, mx, my - 24.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
         }
     }
     // Draw active Silk Skill projectiles (Silkspear / Pale Nails)
@@ -4006,6 +4244,29 @@ static void draw_top(void) {
             ui_draw_sc(TOOLS[i].equipped ? "charm_cost" : "charm_cost_empty", TOP_W - 30, y + 10, 0.85f);
         }
     }
+    // Bellway Fast Travel Overlay
+    if (g_bellwayOpen) {
+        C2D_DrawRectSolid(34, 18, 0.88f, TOP_W - 68, TOP_H - 36, C2D_Color32(18, 12, 16, 238));
+        C2D_DrawRectangle(34, 18, 0.89f, TOP_W - 68, TOP_H - 36,
+            C2D_Color32(215, 195, 160, 220), C2D_Color32(215, 195, 160, 220),
+            C2D_Color32(215, 195, 160, 220), C2D_Color32(215, 195, 160, 220));
+        zh_draw_centered((g_lang == LANG_ZH) ? "钟道快速传送" : (g_lang == LANG_ES ? "Viaje Rápido" : "Bellway Fast Travel"),
+                         TOP_W / 2.0f, 24, 0.62f, C2D_Color32(255, 240, 210, 255));
+        float rowY = 50.0f;
+        int shown = 0;
+        for (int bi = 0; bi < NUM_BELLWAYS; bi++) {
+            if (!(g_bellwayMask & (1u << bi))) continue;
+            bool sel = (bi == g_bellwaySel);
+            const char *bn = (g_lang == LANG_ZH) ? BELLWAYS[bi].zh : (g_lang == LANG_ES ? BELLWAYS[bi].es : BELLWAYS[bi].en);
+            if (sel) C2D_DrawRectSolid(48, rowY - 2, 0.89f, TOP_W - 96, 18, C2D_Color32(115, 38, 46, 220));
+            zh_draw(bn, 62, rowY, 0.50f, sel ? C2D_Color32(255, 250, 230, 255) : C2D_Color32(205, 198, 190, 230));
+            rowY += 20.0f;
+            shown++;
+        }
+        if (shown == 0) zh_draw_centered("bellway_01", TOP_W / 2.0f, 96, 0.54f, C2D_Color32(255, 240, 210, 255));
+        zh_draw_centered((g_lang == LANG_ZH) ? "↑/↓ 选择 · A 传送 · B 关闭" : (g_lang == LANG_ES ? "↑/↓ · A Viajar · B Cerrar" : "↑/↓ · A Travel · B Close"),
+                         TOP_W / 2.0f, TOP_H - 36, 0.42f, C2D_Color32(210, 200, 190, 230));
+    }
     // Authentic Silksong Merchant Shop Overlay (ZERO hand-drawn UI!)
     if (g_shopOpen) {
         C2D_DrawRectSolid(0, 0, 0.82f, TOP_W, TOP_H, C2D_Color32(8, 6, 12, 234));
@@ -4393,6 +4654,7 @@ static void unlock_pickup_kind(const char *kind) {
         g_upgPopKind = 4; g_upgPopT = 3.0f;
         snprintf(g_upgPopTitle, sizeof g_upgPopTitle, "苍白之油锻造！伤害 → %d", P.nailDamage);
     } else if (!strcmp(kind, "moss_berry")) {
+        g_mossBerries++;
         P.rosaries += 15;
         snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "获得苔莓！(+15 念珠)" : (g_lang == LANG_ES ? "¡Baya de musgo! (+15 rosarios)" : "Mossberry collected! (+15 Rosaries)"));
     } else if (!strcmp(kind, "memory_locket")) {
@@ -4711,7 +4973,26 @@ int main(void) {
             if (g_saveIconT > 0) { g_saveIconT -= dt; if (g_saveIconT < 0) g_saveIconT = 0; }
             if (g_upgPopT > 0) { g_upgPopT -= dt; if (g_upgPopT < 0) g_upgPopT = 0; }
             if (g_actCardT > 0) { g_actCardT -= dt; if (g_actCardT < 0) g_actCardT = 0; }
-            if (g_shopOpen) {
+            if (g_bellwayOpen) {
+                if (down & KEY_DUP) {
+                    for (int k = 1; k <= NUM_BELLWAYS; k++) {
+                        int cand = (g_bellwaySel + NUM_BELLWAYS - k) % NUM_BELLWAYS;
+                        if (g_bellwayMask & (1u << cand)) { g_bellwaySel = cand; break; }
+                    }
+                }
+                if (down & KEY_DDOWN) {
+                    for (int k = 1; k <= NUM_BELLWAYS; k++) {
+                        int cand = (g_bellwaySel + k) % NUM_BELLWAYS;
+                        if (g_bellwayMask & (1u << cand)) { g_bellwaySel = cand; break; }
+                    }
+                }
+                if (down & KEY_A) {
+                    g_bellwayOpen = false;
+                    ss_audio_sfx("bind");
+                    enter_room_gate(BELLWAYS[g_bellwaySel].room, NULL);
+                }
+                if (down & KEY_B) g_bellwayOpen = false;
+            } else if (g_shopOpen) {
                 if (down & KEY_DUP)   g_shopSel = (g_shopSel + NUM_SHOP_ITEMS - 1) % NUM_SHOP_ITEMS;
                 if (down & KEY_DDOWN) g_shopSel = (g_shopSel + 1) % NUM_SHOP_ITEMS;
                 if (down & KEY_A)     shop_buy(g_shopSel);
@@ -4734,6 +5015,7 @@ int main(void) {
                     if (down & KEY_DDOWN) g_toolSel = (g_toolSel + 1) % NUM_TOOLS;
                     if (down & KEY_L) P.activeSilkSkill = (P.activeSilkSkill + 5) % 6;
                     if (down & KEY_R) P.activeSilkSkill = (P.activeSilkSkill + 1) % 6;
+                    if (down & KEY_ZR) P.activeTool = (P.activeTool + 1) % 3;
                     if (down & KEY_A) TOOLS[g_toolSel].equipped = !TOOLS[g_toolSel].equipped;
                     if (down & KEY_B) g_menuOpen = false;
                 }
@@ -4782,6 +5064,56 @@ int main(void) {
                         if (!acted && !g_arenaLocked) {
                             for (int i = 0; i < R.ngates; i++) {
                                 Gate *g = &R.gates[i];
+                                if (!strcmp(g->name, "door_fastTravel") &&
+                                    P.x >= g->x0 - 2.0f && P.x <= g->x1 + 2.0f && P.y >= g->y0 - 1.5f && P.y <= g->y1 + 2.0f) {
+                                    g_bellwayOpen = true;
+                                    g_bellwaySel = 0;
+                                    for (int bi = 0; bi < NUM_BELLWAYS; bi++) if (!strcmp(R.id, BELLWAYS[bi].room)) g_bellwaySel = bi;
+                                    acted = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!acted) {
+                            for (int i = 0; i < R.nmechs; i++) {
+                                MechObj *m = &R.mechs[i];
+                                if (m->triggered && m->kind != 3) continue;
+                                if ((m->kind == 2 || m->kind == 3) && fabsf(P.x - m->x) < 2.8f && fabsf(P.y - m->y) < 3.0f) {
+                                    if (m->kind == 2) {
+                                        if (P.rosaries >= 30) {
+                                            P.rosaries -= 30;
+                                            m->triggered = true;
+                                            char mk[32]; snprintf(mk, sizeof mk, "mech_%d", m->kind);
+                                            pickup_mark_collected(R.id, mk, m->x, m->y);
+                                            P.hp = P.maxHp; P.silk = P.silkMax;
+                                            save_bench_store(R.id, m->x, m->y);
+                                            ss_audio_sfx("bind");
+                                            snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "投币机已激活并存档！" : (g_lang == LANG_ES ? "¡Peaje activado!" : "Toll paid & saved!"));
+                                        } else {
+                                            snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "念珠不足 (需要 30)" : (g_lang == LANG_ES ? "Faltan rosarios (30)" : "Need 30 Rosaries"));
+                                        }
+                                        g_shopMsgT = 2.4f;
+                                    } else {
+                                        if (g_mossBerries > 0) {
+                                            int n = g_mossBerries;
+                                            g_mossBerries = 0;
+                                            P.rosaries += n * 35;
+                                            if (n >= 3) upgrade_silk_spool(1);
+                                            ss_audio_sfx("bind");
+                                            snprintf(g_shopMsg, sizeof g_shopMsg, "交付 %d 苔莓！+%d 念珠", n, n * 35);
+                                        } else {
+                                            snprintf(g_shopMsg, sizeof g_shopMsg, "许愿进度 · 苔莓:%d 跳蚤:%d", g_mossBerries, g_fleasRescued);
+                                        }
+                                        g_shopMsgT = 2.8f;
+                                    }
+                                    acted = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!acted && !g_arenaLocked) {
+                            for (int i = 0; i < R.ngates; i++) {
+                                Gate *g = &R.gates[i];
                                 if (!g->target[0] || strncmp(g->name, "door", 4) != 0) continue;
                                 if (P.x >= g->x0 - 1.2f && P.x <= g->x1 + 1.2f && P.y >= g->y0 - 1.0f && P.y <= g->y1 + 1.5f) {
                                     char tgt[48], ent[40];
@@ -4797,6 +5129,10 @@ int main(void) {
                             for (int i = 0; i < R.nbenches; i++) {
                                 if (fabsf(P.x - R.benches[i].x) < 2.2f && fabsf(P.y - R.benches[i].y) < 2.5f) {
                                     P.hp = P.maxHp; P.silk = P.silkMax;
+                                    while (P.toolAmmo < 10 && (P.shards >= 2 || P.toolAmmo < 4)) {
+                                        if (P.shards >= 2) P.shards -= 2;
+                                        P.toolAmmo++;
+                                    }
                                     save_bench_store(R.id, R.benches[i].x, R.benches[i].y);
                                     ss_audio_sfx("bind");
 #ifdef __HOST__
@@ -4864,7 +5200,11 @@ int main(void) {
                         if (down & KEY_R) g_bufDash = true;
                         if (down & KEY_Y) { g_bufSlash = true; if (g_tutStep == 3) g_tutStep = 4; }
                         if (down & KEY_A) { if (g_tutStep == 0 && P.silk >= PD_INIT_BIND_SILK_COST && P.hp < P.maxHp) g_tutStep = 1; }
-                        if (down & KEY_X) g_bufSkill = true;
+                        if (down & KEY_ZR) use_active_red_tool();
+                        if (down & KEY_X) {
+                            if (upHeldNow) use_active_red_tool();
+                            else g_bufSkill = true;
+                        }
                         if (down & KEY_L) g_bufAbility = true;
 #ifdef __HOST__
                         if (g_hostAutoChase) {
