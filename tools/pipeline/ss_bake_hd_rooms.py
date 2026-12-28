@@ -217,30 +217,18 @@ def bake_one_room_hd(scene_id, cache):
 
         tiles = []
         arr_full = np.asarray(canvas).copy()
-        # Fill any unbaked solid terrain blocks (tk2dTileMap-only edges) where alpha==0 with biome-matched rock + top edge highlight!
-        if abs(F - 1.0) < 0.05 and not front and len(rm_solid) >= (rw * rh + 7) // 8:
-            # Biome palette for unbaked solid collision fallback
-            if scene_id.startswith(("tut_", "moss")):        body_c, edge_c = (24, 34, 22, 255), (78, 128, 62, 255)
-            elif scene_id.startswith(("bone", "ant_")):      body_c, edge_c = (36, 30, 26, 255), (125, 110, 92, 255)
-            elif scene_id.startswith(("bay_", "coral")):     body_c, edge_c = (20, 34, 40, 255), (76, 132, 146, 255)
-            elif scene_id.startswith(("dock_", "under_")):   body_c, edge_c = (34, 24, 22, 255), (126, 86, 68, 255)
-            elif scene_id.startswith(("song_", "lib", "cog", "cradle")): body_c, edge_c = (38, 34, 28, 255), (146, 134, 102, 255)
-            else:                                            body_c, edge_c = (26, 28, 34, 255), (96, 104, 118, 255)
+        # Only fill solid collision fallback when a room's main layer genuinely has almost no baked sprites
+        # (avoids painting flat dark-green slabs across cave walls and room junctions!)
+        if abs(F - 1.0) < 0.05 and not front and len(lspr) < 4 and len(rm_solid) >= (rw * rh + 7) // 8:
+            body_c = (12, 12, 16, 255)
             bits = np.unpackbits(np.frombuffer(rm_solid[:(rw * rh + 7) // 8], dtype=np.uint8), bitorder='little')[:rw * rh].reshape(rh, rw)
-            # Only fill solid cells within 2 units of walkable air so we don't bloat solid outer rock
             air = (bits == 0)
             near_air = np.zeros_like(air)
             near_air[:-1, :] |= air[1:, :]
             near_air[1:, :]  |= air[:-1, :]
             near_air[:, :-1] |= air[:, 1:]
             near_air[:, 1:]  |= air[:, :-1]
-            # Expand 1 more ring for thickness
-            near2 = near_air.copy()
-            near2[:-1, :] |= near_air[1:, :]
-            near2[1:, :]  |= near_air[:-1, :]
-            near2[:, :-1] |= near_air[:, 1:]
-            near2[:, 1:]  |= near_air[:, :-1]
-            fill_mask = (bits == 1) & near2
+            fill_mask = (bits == 1) & near_air
             ys_f, xs_f = np.nonzero(fill_mask)
             for gy, gx in zip(ys_f, xs_f):
                 py0 = (rh - 1 - gy) * hd_ppu
@@ -249,8 +237,6 @@ def bake_one_room_hd(scene_id, cache):
                 if patch.size == 0 or patch[..., 3].max() >= 32:
                     continue
                 patch[:, :] = body_c
-                if gy + 1 < rh and bits[gy + 1, gx] == 0:
-                    patch[:max(2, hd_ppu // 6), :] = edge_c
         for tj in range(ty):
             for ti in range(tx):
                 x0, y0 = ti * TILE, tj * TILE

@@ -1181,7 +1181,8 @@ typedef enum {
     AI_CRAWL_STATIC = 4,
     AI_FLY_DRILL = 5,
     AI_FLY_SHOOT = 6,
-    AI_FLY_SWOOP = 7
+    AI_FLY_SWOOP = 7,
+    AI_CRAWL_ROLLER = 8
 } EnemyAIStyle;
 
 typedef enum { ES_GONE = 0, ES_ALIVE = 1, ES_DYING_AIR = 2, ES_DEAD_LAND = 3, ES_BOSS_DYING = 4 } EnemyLife;
@@ -1191,7 +1192,7 @@ typedef struct {
     EnemyAIStyle aiStyle;
     int bossType, bossPhase, stunsTriggered;
     float x, y, vx, vy, homeX, homeY, baseY, minX, maxX;
-    int hp, maxHp, geoDrop, shardDrop, facing, state, lastSwing, nextStunHp;
+    int hp, maxHp, contactDmg, geoDrop, shardDrop, facing, state, lastSwing, nextStunHp;
     float timer, flashT, animT, kbVx, kbVy, turnT;
     bool aggro;
     char name[48];
@@ -1217,6 +1218,16 @@ static void spawn_eshot(float x, float y, float vx, float vy, float grav) {
     }
 }
 
+static int classify_enemy_contact_dmg(const char *nm, EnemyKind kind, int hp) {
+    if (kind == EK_BOSS) return 2;
+    if (hp >= 40) return 2;
+    if (nm && (strstr(nm, "Bone_Thumper") || strstr(nm, "Bone_Goomba_Large") || strstr(nm, "Rock_Roller") ||
+               strstr(nm, "Mite_Heavy") || strstr(nm, "Coral_Warrior") || strstr(nm, "Automaton_EX") ||
+               strstr(nm, "Heavy") || strstr(nm, "Giant")))
+        return 2;
+    return 1;
+}
+
 static EnemyAIStyle classify_enemy_ai(const char *nm, EnemyKind kind) {
     if (!nm) return (kind == EK_FLY) ? AI_FLY_SWOOP : AI_CRAWL_PATROL;
     if (kind == EK_FLY) {
@@ -1224,21 +1235,28 @@ static EnemyAIStyle classify_enemy_ai(const char *nm, EnemyKind kind) {
             return AI_FLY_DRILL;
         if (strstr(nm, "Spitter") || strstr(nm, "Aspid") || strstr(nm, "Bomber") ||
             strstr(nm, "Throw") || strstr(nm, "Hunter_Fly") || strstr(nm, "Dock_Flyer") ||
-            strstr(nm, "Drifter") || strstr(nm, "Automaton_01") || strstr(nm, "Cannon"))
+            strstr(nm, "Drifter") || strstr(nm, "Automaton_01") || strstr(nm, "Cannon") ||
+            strstr(nm, "Bone_Flyer") || strstr(nm, "Shooter") || strstr(nm, "Conch"))
             return AI_FLY_SHOOT;
         return AI_FLY_SWOOP;
     }
     if (strstr(nm, "Barnacle") || strstr(nm, "Turret"))
         return AI_CRAWL_STATIC;
+    if (strstr(nm, "Thumper") || strstr(nm, "Roller") || strstr(nm, "Goomba_Large") ||
+        strstr(nm, "Charger") || strstr(nm, "Brute"))
+        return AI_CRAWL_ROLLER;
     if (strstr(nm, "Spitter") || strstr(nm, "Cannon") || strstr(nm, "Hookshot") ||
         strstr(nm, "Throw") || strstr(nm, "Bomber") || strstr(nm, "Slinger"))
         return AI_CRAWL_RANGED;
     if (strstr(nm, "Hopper") || strstr(nm, "Mite") || strstr(nm, "Pilgrim_01") ||
-        strstr(nm, "Blade_Spider") || strstr(nm, "Pouncer") || strstr(nm, "Flea") || strstr(nm, "Scuttler"))
+        strstr(nm, "Blade_Spider") || strstr(nm, "Pouncer") || strstr(nm, "Flea") || strstr(nm, "Scuttler") ||
+        strstr(nm, "Dustroach") || strstr(nm, "Skater") || strstr(nm, "Grasshopper") || strstr(nm, "Prawn"))
         return AI_CRAWL_HOPPER;
     if (strstr(nm, "Bone_Hunter") || strstr(nm, "Song_Reed") || strstr(nm, "Dock_Worker") ||
         strstr(nm, "Pilgrim_02") || strstr(nm, "Pilgrim_03") || strstr(nm, "Song_Pilgrim") ||
-        strstr(nm, "Pirate") || strstr(nm, "Scholar") || strstr(nm, "Sentry") || strstr(nm, "Shield"))
+        strstr(nm, "Pirate") || strstr(nm, "Scholar") || strstr(nm, "Sentry") || strstr(nm, "Shield") ||
+        strstr(nm, "Coral_Warrior") || strstr(nm, "Crowman") || strstr(nm, "Puncher") ||
+        strstr(nm, "Ant_") || strstr(nm, "Guard") || strstr(nm, "Automaton"))
         return AI_CRAWL_WARRIOR;
     return AI_CRAWL_PATROL;
 }
@@ -1537,7 +1555,7 @@ static void spawn_enemies_for_room(const char *id) {
                     if (b->homeY < realFloorY + 2.5f) b->homeY = realFloorY + 3.5f;
                     b->minX = fmaxf(2.0f, bx - 22.0f); b->maxX = fminf((float)R.w - 2.0f, bx + 22.0f);
                 }
-                b->hp = b->maxHp = hp; b->geoDrop = geo > 0 ? geo : 12; b->shardDrop = sh;
+                b->hp = b->maxHp = hp; b->contactDmg = classify_enemy_contact_dmg(enm, EK_BOSS, hp); b->geoDrop = geo > 0 ? geo : 12; b->shardDrop = sh;
                 b->facing = -1; b->state = 6; b->nextStunHp = (hp * 2) / 3; b->timer = 0.0f; b->aggro = false;
                 snprintf(b->name, sizeof b->name, "%s", enm);
             } else if (!strcmp(ek, "fly")) {
@@ -1554,7 +1572,7 @@ static void spawn_enemies_for_room(const char *id) {
                 float fy = (fiy == (int)floorf(ey)) ? ey : ((float)fiy + 0.5f);
                 e->x = e->homeX = fx; e->y = e->homeY = fy; e->vx = 2.5f;
                 e->minX = fmaxf(2.0f, fx - 12.0f); e->maxX = fminf((float)R.w - 2.0f, fx + 12.0f);
-                e->hp = e->maxHp = hp; e->geoDrop = geo; e->shardDrop = sh; e->facing = -1;
+                e->hp = e->maxHp = hp; e->contactDmg = classify_enemy_contact_dmg(enm, EK_FLY, hp); e->geoDrop = geo; e->shardDrop = sh; e->facing = -1;
                 e->aiStyle = classify_enemy_ai(enm, EK_FLY);
                 snprintf(e->name, sizeof e->name, "%s", enm);
             } else {
@@ -1576,7 +1594,7 @@ static void spawn_enemies_for_room(const char *id) {
                 float cx = (ix == (int)floorf(ex)) ? ex : ((float)ix + 0.5f);
                 e->x = e->homeX = cx; e->y = e->homeY = (float)iy + 0.55f; e->vx = 2.6f;
                 e->minX = 2.0f; e->maxX = (float)R.w - 2.0f;
-                e->hp = e->maxHp = hp; e->geoDrop = geo; e->shardDrop = sh; e->facing = 1;
+                e->hp = e->maxHp = hp; e->contactDmg = classify_enemy_contact_dmg(enm, EK_CRAWLER, hp); e->geoDrop = geo; e->shardDrop = sh; e->facing = 1;
                 e->aiStyle = classify_enemy_ai(enm, EK_CRAWLER);
                 snprintf(e->name, sizeof e->name, "%s", enm);
             }
@@ -2922,6 +2940,40 @@ static void update_enemies(float dt) {
                     if (fabsf(e->vx) < 1.0f) e->vx = e->facing * 2.2f;
                     e->facing = (e->vx >= 0) ? 1 : -1;
                 }
+            } else if (e->aiStyle == AI_CRAWL_ROLLER) {
+                /* Authentic Bone Thumper / Bone Roller / Bone Goomba Large rolling-charge FSM */
+                bool isThumper = (strstr(e->name, "Thumper") != NULL);
+                if (e->state == 0) {
+                    if (fabsf(dx) < 10.5f && fabsf(dy) < 3.5f && onFloor && e->timer <= 0) {
+                        e->state = 1; e->timer = 0.40f; e->vx = 0.0f; e->facing = (dx >= 0) ? 1 : -1;
+                    } else {
+                        if (fabsf(e->vx) < 0.8f) e->vx = e->facing * 2.0f;
+                        e->vx = (e->vx >= 0) ? 2.0f : -2.0f;
+                        e->facing = (e->vx >= 0) ? 1 : -1;
+                    }
+                } else if (e->state == 1) {
+                    e->vx = 0.0f;
+                    e->facing = (dx >= 0) ? 1 : -1;
+                    e->x += sinf(e->animT * 50.0f) * 0.04f;
+                    if (e->timer <= 0) {
+                        e->state = 2; e->timer = 0.85f;
+                        e->vx = e->facing * (isThumper ? 13.5f : 15.0f);
+                        ss_audio_sfx("dash");
+                        burst_parts(e->x - e->facing * 0.6f, e->y - 0.1f, 8, 6.0f, 0.28f, 2.4f, 6.0f, 215, 208, 190);
+                    }
+                } else if (e->state == 2) {
+                    if (e->timer <= 0) {
+                        e->state = 3; e->timer = 0.72f; e->vx = 0.0f;
+                        if (e->contactDmg >= 2) {
+                            g_shakeT = fmaxf(g_shakeT, 0.16f);
+                            ss_audio_sfx("land");
+                            burst_parts(e->x, e->y - 0.2f, 10, 6.5f, 0.34f, 2.6f, 8.0f, 210, 202, 182);
+                        }
+                    }
+                } else {
+                    e->vx *= expf(-9.0f * dt);
+                    if (e->timer <= 0) { e->state = 0; e->timer = 0.45f; }
+                }
             } else {
                 if (fabsf(dx) < 6.5f && fabsf(dy) < 2.2f) {
                     float dir = (dx >= 0) ? 1.0f : -1.0f;
@@ -2940,9 +2992,18 @@ static void update_enemies(float dt) {
                 bool wallAhead = room_solid(&R, aheadX, curY);
                 bool cliffAhead = onFloor && (e->aiStyle != AI_CRAWL_HOPPER || e->state == 0) && !room_solid(&R, aheadX, (int)floorf(e->y - 0.85f));
                 if (wallAhead || cliffAhead || nx < e->minX || nx > e->maxX) {
-                    e->vx = -e->vx;
-                    if (e->state == 0) e->facing = -e->facing;
-                    e->turnT = 0.25f; e->animT = 0;
+                    if (e->aiStyle == AI_CRAWL_ROLLER && e->state == 2) {
+                        e->state = 3; e->timer = 0.72f; e->vx = 0.0f;
+                        if (e->contactDmg >= 2) {
+                            g_shakeT = fmaxf(g_shakeT, 0.16f);
+                            ss_audio_sfx("land");
+                            burst_parts(e->x, e->y - 0.2f, 10, 6.5f, 0.34f, 2.6f, 8.0f, 210, 202, 182);
+                        }
+                    } else {
+                        e->vx = -e->vx;
+                        if (e->state == 0) e->facing = -e->facing;
+                        e->turnT = 0.25f; e->animT = 0;
+                    }
                 } else {
                     e->x = nx;
                 }
@@ -3117,7 +3178,8 @@ static void update_enemies(float dt) {
             !g_hostGodMode &&
 #endif
             fabsf(P.x - e->x) < cr && fabsf((P.y + 0.8f) - e->y) < cr) {
-            P.hp--;
+            int cd = (e->contactDmg > 0) ? e->contactDmg : 1;
+            P.hp -= cd;
             P.bindT = 0;
             P.invulnT = 1.0f;
             P.bindT = 0.0f; // Taking damage interrupts Bind healing!
@@ -4060,6 +4122,43 @@ static void hud_silk_update(float dt) {
     else if (!ready && g_bindOrbT > 0.0f) { g_bindOrbT -= dt * 5.0f; if (g_bindOrbT < 0.0f) g_bindOrbT = 0.0f; }
 }
 
+static void enemy_norm_key(const char *raw, char *out, size_t outSz) {
+    if (!out || outSz == 0) return;
+    out[0] = 0;
+    if (!raw || !*raw) return;
+    char tmp[64];
+    size_t len = strlen(raw);
+    if (len >= sizeof tmp) len = sizeof tmp - 1;
+    memcpy(tmp, raw, len); tmp[len] = 0;
+    /* Strip trailing _(digits) or _digits */
+    if (len > 3 && tmp[len - 1] == ')') {
+        size_t p = len - 2;
+        while (p > 0 && tmp[p] >= '0' && tmp[p] <= '9') p--;
+        if (p > 0 && tmp[p] == '(' && tmp[p - 1] == '_') { tmp[p - 1] = 0; len = p - 1; }
+    }
+    if (len > 2) {
+        size_t p = len - 1;
+        while (p > 0 && tmp[p] >= '0' && tmp[p] <= '9') p--;
+        if (p > 0 && p < len - 1 && tmp[p] == '_') { tmp[p] = 0; len = p; }
+    }
+    /* Lowercase, replace non-alnum with '_', collapse/strip '_' */
+    size_t wi = 0;
+    bool prevUnd = true;
+    for (size_t i = 0; i < len && wi + 1 < outSz && wi < 31; i++) {
+        unsigned char c = (unsigned char)tmp[i];
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c - 'A' + 'a');
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            out[wi++] = (char)c;
+            prevUnd = false;
+        } else if (!prevUnd) {
+            out[wi++] = '_';
+            prevUnd = true;
+        }
+    }
+    while (wi > 0 && out[wi - 1] == '_') wi--;
+    out[wi] = 0;
+}
+
 static void draw_enemy(const Enemy *e, float cx, float cy) {
     if (e->life == ES_GONE) return;
     float sx = (e->x - cx) * PPU + TOP_W / 2.0f;
@@ -4074,24 +4173,36 @@ static void draw_enemy(const Enemy *e, float cx, float cy) {
         C2D_PlainImageTint(&tint, C2D_Color32(255, 255, 255, al), 0.0f);
         useTint = &tint;
     }
-    /* Use real area-specific multi-area sprite atlas for non-tutorial rooms */
-    if (strncmp(R.id, "tut_", 4) != 0 && strncmp(R.id, "moss", 4) != 0 && S_ENEMY_WORLD.nnames > 0) {
-        const char *area = "bone";
-        if (!strncmp(R.id, "dock", 4)) area = "docks";
-        else if (!strncmp(R.id, "grey", 4)) area = "greymoor";
-        else if (!strncmp(R.id, "shell", 5)) area = "shellwood";
-        else if (!strncmp(R.id, "bell", 4)) area = "bell";
-        else if (!strncmp(R.id, "song", 4) || !strncmp(R.id, "lib", 3) || !strncmp(R.id, "cradle", 6)) area = "song";
-        else if (!strncmp(R.id, "abyss", 5)) area = "abyss";
-        else if (!strncmp(R.id, "coral", 5) || !strncmp(R.id, "bay", 3)) area = "coral";
-        unsigned int h = 0;
-        for (const char *q = e->name; *q; q++) h = h * 31u + (u8)*q;
-        int nslot = !strcmp(area, "abyss") ? 5 : 6;
-        char sn[32];
-        snprintf(sn, sizeof sn, "%s_%u", area, h % (unsigned int)nslot);
-        int wfi = spr_named(&S_ENEMY_WORLD, sn);
+    /* Only the 3 tutorial species have full multi-frame animations in S_ENEMY;
+       all other enemies use their authentic 1:1 sprite from S_ENEMY_WORLD! */
+    bool isAnimFly  = (strstr(e->name, "MossBone_Fly")     || strstr(e->name, "Mossbone_Fly"));
+    bool isAnimCrw  = (strstr(e->name, "MossBone_Crawler") || strstr(e->name, "Mossbone_Crawler"));
+    bool isAnimBoss = (e->kind == EK_BOSS && (strstr(e->name, "Mossbone_Mother") || strstr(e->name, "MossBone_Mother")));
+    if (!isAnimFly && !isAnimCrw && !isAnimBoss && S_ENEMY_WORLD.nnames > 0) {
+        char key[36];
+        enemy_norm_key(e->name, key, sizeof key);
+        int wfi = key[0] ? spr_named(&S_ENEMY_WORLD, key) : -1;
+        if (wfi < 0 && key[0]) {
+            size_t bestLen = 0;
+            for (int i = 0; i < S_ENEMY_WORLD.nnames; i++) {
+                const char *nm = S_ENEMY_WORLD.names[i];
+                size_t nl = strlen(nm);
+                if (nl >= 4 && strncmp(key, nm, nl) == 0 && (key[nl] == 0 || key[nl] == '_') && nl > bestLen) {
+                    bestLen = nl;
+                    wfi = S_ENEMY_WORLD.nameFrame[i];
+                }
+            }
+        }
         if (wfi >= 0) {
-            spr_draw_tinted(&S_ENEMY_WORLD, wfi, sx, sy, e->facing > 0, useTint);
+            const Frame *ef = &S_ENEMY_WORLD.frames[wfi];
+            float bobY = 0.0f;
+            if (e->life == ES_ALIVE) {
+                if (e->kind == EK_FLY) bobY = sinf(e->animT * 6.0f) * 2.0f;
+                else if (e->kind == EK_CRAWLER && fabsf(e->vx) > 0.3f) bobY = -fabsf(sinf(e->animT * 9.0f)) * 2.0f;
+            }
+            float groundAdj = (e->kind == EK_CRAWLER && ef->h > 28) ? ((float)(ef->h - 28) * 0.35f) : 0.0f;
+            spr_draw_tinted(&S_ENEMY_WORLD, wfi, sx, sy + bobY - groundAdj, e->facing > 0, useTint);
+            if (e->flashT > 0.08f) extra_draw("hit_white", sx, sy - 4.0f, 0.72f, 0.62f);
             return;
         }
     }
