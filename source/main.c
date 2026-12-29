@@ -490,6 +490,7 @@ static float g_weakShakeCd = 0.0f;
 static int   g_weakMode = 0;      /* 0=none, 1=short tremor, 2=bonetown weak walk */
 static float g_faintT = 0.0f;     /* >0: bonetown collapse -> fade -> Chapel Maid wakeup */
 static int   g_storyDlgStage = 0; /* 1..3 chains BB_CARETAKER_MEET_1..3 */
+static u32   g_mapsOwnedMask = 0; /* bit i = owns map for region id i (0..15) */
 
 static bool spr_load(SpriteSet *s, const char *path) {
     memset(s, 0, sizeof *s);
@@ -1849,15 +1850,19 @@ static void visit_room(const char *id) {
     }
 }
 
-static void trigger_area_banner(const char *id) {
-    int aid = room_region_id(id);
+static const char *region_name_loc(int aid) {
     static const char *AZH[16] = { "苔穴", "骨底镇", "苔藓乡", "髓骨洞窟", "深坞", "灰沼", "甲木林", "钟心镇", "圣堡", "珊瑚峡谷", "深渊", "纺络海湾", "猎手行军", "费伊山", "罪途", "石板狱" };
     static const char *AEN[16] = { "MOSS GROTTO", "BONE BOTTOM", "MOSSLANDS", "THE MARROW", "DEEP DOCKS", "GREYMOOR", "SHELLWOOD", "BELLHART", "THE CITADEL", "CORAL GORGE", "THE ABYSS", "PHARLOOM BAY", "HUNTER'S MARCH", "MOUNT FAY", "SINNER'S ROAD", "THE SLAB" };
     static const char *AES[16] = { "GRUTA MUSGOSA", "FONDO ÓSEO", "TIERRAS MUSGOSAS", "LA MÉDULA", "MUELLES PROFUNDOS", "PÁRAMO GRIS", "BOSQUE CORAZA", "CAMPANILLA", "LA CIUDADELA", "CAÑÓN CORAL", "EL ABISMO", "BAHÍA PHARLOOM", "MARCHA CAZADORA", "MONTE FAY", "SENDA PECADORA", "LA LOSA" };
+    if (aid < 0 || aid >= 16) aid = 0;
+    return (g_lang == LANG_ZH) ? AZH[aid] : (g_lang == LANG_ES ? AES[aid] : AEN[aid]);
+}
+
+static void trigger_area_banner(const char *id) {
+    int aid = room_region_id(id);
     if (aid != g_lastAreaId) {
         g_lastAreaId = aid;
-        const char *txt = (g_lang == LANG_ZH) ? AZH[aid] : (g_lang == LANG_ES ? AES[aid] : AEN[aid]);
-        snprintf(g_areaTitle, sizeof g_areaTitle, "%s", txt);
+        snprintf(g_areaTitle, sizeof g_areaTitle, "%s", region_name_loc(aid));
         g_areaBannerT = 3.4f;
     }
 }
@@ -1899,7 +1904,23 @@ static void enter_room_gate(const char *id, const char *entryGate) {
             }
         }
     }
+    g_weakMode = 0; g_weakT = 0.0f; g_faintT = 0.0f;
     P.vx = P.vy = 0; P.onGround = P.onWall = P.jumping = P.hardLanding = false;
+    P.recoilT = 0.0f; P.recoilVx = 0.0f;
+    if (entryGate && !strncmp(entryGate, "bot", 3)) {
+        P.vy = 18.5f;
+        if (!room_solid(&R, (int)floorf(P.x), (int)floorf(P.y - 1.5f))) {
+            int dir = (!strcmp(id, "bonetown")) ? 1 : (P.facing ? P.facing : 1);
+            if (hit_box(P.x + (float)dir * 2.5f, P.y + 1.5f, 0.35f, 0.75f) &&
+                !hit_box(P.x - (float)dir * 2.5f, P.y + 1.5f, 0.35f, 0.75f)) {
+                dir = -dir;
+            }
+            P.vx = (float)dir * 5.2f;
+            P.recoilVx = P.vx;
+            P.recoilT = 0.65f;
+            P.facing = dir;
+        }
+    }
     P.wallDir = P.airJumps = P.jumpSteps = P.jumpQueue = P.dashQueue = 0;
     P.coyoteT = P.turnT = P.dashT = P.dashCd = P.slashT = P.landT = 0;
     P.wallStickT = P.wallClingCd = P.fallTime = 0;
@@ -1928,6 +1949,7 @@ static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     visit_room(id);
     trigger_area_banner(id);
     P.x = sx; P.y = sy + 0.3f;
+    g_weakMode = 0; g_weakT = 0.0f; g_faintT = 0.0f;
     P.vx = P.vy = 0; P.onGround = P.onWall = P.jumping = P.hardLanding = false;
     P.wallDir = P.airJumps = P.jumpSteps = P.jumpQueue = P.dashQueue = 0;
     P.coyoteT = P.turnT = P.dashT = P.dashCd = P.slashT = P.landT = 0;
@@ -1993,6 +2015,7 @@ static void player_init_new_game(void) {
     g_nCollectedLog = 0;
     memset(g_collectedLog, 0, sizeof g_collectedLog);
     g_storyFlags = 0;
+    g_mapsOwnedMask = 0;
     g_weakT = 0.0f; g_weakShakeCd = 0.0f; g_weakMode = 0;
     g_faintT = 0.0f; g_storyDlgStage = 0;
     g_roomsVisited = 0; memset(g_visitedRooms, 0, sizeof g_visitedRooms);
@@ -2115,6 +2138,7 @@ static ShopItem SHOP_ITEMS[] = {
     { "疾行之靴", "移速 +18% · 立即装备",     "tool_dash",      40, 3, 1, 0 },
     { "漂浮披风", "滞空滑翔 · 立即装备",      "tool_cloak",     50, 4, 1, 0 },
     { "罗盘针",   "下屏地图精准定位",         "tool_compass",   30, 5, 1, 0 },
+    { "区域地图", "当前区域手绘地图",         "tab_map",        40, 6, 1, 0 },
 };
 #define NUM_SHOP_ITEMS ((int)(sizeof(SHOP_ITEMS)/sizeof(SHOP_ITEMS[0])))
 
@@ -2354,9 +2378,10 @@ static bool save_bench_load(void) {
             }
             {
                 char sline[64];
-                unsigned sf = 0;
+                unsigned sf = 0, mf = 0;
                 while (fgets(sline, sizeof sline, f)) {
-                    if (sscanf(sline, "STORY %u", &sf) == 1) { g_storyFlags = (u32)sf; break; }
+                    if (sscanf(sline, "STORY %u", &sf) == 1) { g_storyFlags = (u32)sf; }
+                    else if (sscanf(sline, "MAPS %u", &mf) == 1) { g_mapsOwnedMask = (u32)mf; }
                 }
             }
         }
@@ -2397,6 +2422,7 @@ static void save_bench_store(const char *room, float bx, float by) {
             fprintf(f, "%s %s %d %d\n", g_collectedLog[ci].room, g_collectedLog[ci].kind, g_collectedLog[ci].rx, g_collectedLog[ci].ry);
         }
         fprintf(f, "STORY %u\n", (unsigned)g_storyFlags);
+        fprintf(f, "MAPS %u\n", (unsigned)g_mapsOwnedMask);
         fclose(f);
         g_hasSave = true;
         g_saveIconT = 2.0f;
@@ -2406,6 +2432,35 @@ static void save_bench_store(const char *room, float bx, float by) {
 static bool shop_buy(int idx) {
     if (idx < 0 || idx >= NUM_SHOP_ITEMS) return false;
     ShopItem *it = &SHOP_ITEMS[idx];
+    if (it->kind == 6) {
+        int aid = room_region_id(R.id);
+        if (g_mapsOwnedMask & (1u << aid)) {
+            snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                     (g_lang == LANG_ZH) ? "已售罄！" : (g_lang == LANG_ES ? "¡Agotado!" : "Sold out!"));
+            g_shopMsgT = 1.6f;
+            return false;
+        }
+        if (P.rosaries < it->cost) {
+            snprintf(g_shopMsg, sizeof g_shopMsg,
+                     (g_lang == LANG_ZH) ? "念珠不足 (需要 %d)" : (g_lang == LANG_ES ? "Faltan rosarios (%d)" : "Not enough Rosaries (%d)"),
+                     it->cost);
+            g_shopMsgT = 1.6f;
+            return false;
+        }
+        P.rosaries -= it->cost;
+        g_mapsOwnedMask |= (1u << aid);
+        if (aid == 1) g_mapsOwnedMask |= (1u << 0);
+        g_currencyT = 3.0f;
+        ss_audio_sfx("pickup");
+        snprintf(g_shopMsg, sizeof g_shopMsg,
+                 (g_lang == LANG_ZH) ? "已购得地图：%s" : (g_lang == LANG_ES ? "Mapa adquirido: %s" : "Map acquired: %s"),
+                 region_name_loc(aid));
+        g_shopMsgT = 2.4f;
+#ifdef __HOST__
+        HMET.shopPurchases++;
+#endif
+        return true;
+    }
     if (it->bought >= it->maxStock) {
         snprintf(g_shopMsg, sizeof g_shopMsg, "已售罄！");
         g_shopMsgT = 1.6f;
@@ -5659,23 +5714,34 @@ static void draw_top(void) {
         ui_draw_sc("inv_divider", TOP_W / 2.0f, 36, 1.80f);
         for (int i = 0; i < NUM_SHOP_ITEMS; i++) {
             ShopItem *it = &SHOP_ITEMS[i];
-            float y = 44.0f + i * 27.0f;
+            float y = 42.0f + i * 24.0f;
             bool sel = (i == g_shopSel);
-            bool soldOut = (it->bought >= it->maxStock);
-            if (sel) extra_draw("shop_cursor", 22, y + 12, 0.85f, 0.86f);
-            ui_draw_sc(soldOut ? "tool_socket" : "tool_ring", 42, y + 12, 0.82f);
-            ui_draw_sc(it->icon, 42, y + 12, 0.72f);
+            int curAid = room_region_id(R.id);
+            bool soldOut = (it->kind == 6) ? ((g_mapsOwnedMask & (1u << curAid)) != 0) : (it->bought >= it->maxStock);
+            if (sel) extra_draw("shop_cursor", 22, y + 11, 0.82f, 0.86f);
+            ui_draw_sc(soldOut ? "tool_socket" : "tool_ring", 42, y + 11, 0.78f);
+            ui_draw_sc(it->icon, 42, y + 11, 0.68f);
             char line[128];
-            snprintf(line, sizeof line, "%s  ·  %s", it->nameZh, it->descZh);
+            if (it->kind == 6) {
+                if (g_lang == LANG_ZH)
+                    snprintf(line, sizeof line, "%s 地图  ·  %s", region_name_loc(curAid), it->descZh);
+                else if (g_lang == LANG_ES)
+                    snprintf(line, sizeof line, "Mapa de %s", region_name_loc(curAid));
+                else
+                    snprintf(line, sizeof line, "%s Map", region_name_loc(curAid));
+            } else {
+                snprintf(line, sizeof line, "%s  ·  %s", it->nameZh, it->descZh);
+            }
             u32 col = soldOut ? C2D_Color32(120, 118, 128, 190) :
                       (sel ? C2D_Color32(255, 252, 240, 255) : C2D_Color32(205, 200, 212, 235));
-            zh_draw(line, 62, y + 3, 0.50f, col);
+            zh_draw(line, 62, y + 2, 0.48f, col);
             if (soldOut) {
-                zh_draw("已售罄", TOP_W - 62, y + 4, 0.46f, C2D_Color32(145, 140, 150, 200));
+                zh_draw((g_lang == LANG_ZH) ? "已售罄" : (g_lang == LANG_ES ? "Agotado" : "Sold"),
+                        TOP_W - 62, y + 3, 0.44f, C2D_Color32(145, 140, 150, 200));
             } else {
                 char cstr[16]; snprintf(cstr, sizeof cstr, "%d", it->cost);
-                ui_draw_sc("inv_rosary", TOP_W - 62, y + 12, 0.66f);
-                zh_draw(cstr, TOP_W - 50, y + 4, 0.50f,
+                ui_draw_sc("inv_rosary", TOP_W - 62, y + 11, 0.62f);
+                zh_draw(cstr, TOP_W - 50, y + 3, 0.48f,
                         P.rosaries >= it->cost ? C2D_Color32(255, 240, 210, 255) : C2D_Color32(220, 95, 95, 235));
             }
         }
@@ -6062,8 +6128,25 @@ static void draw_actcard_screen(void) {
 }
 
 static void draw_bottom(void) {
-    // Connected official Silksong hand-drawn map on pure black (shows adjacent room outlines!)
+    // Connected official Silksong hand-drawn map on pure black (requires purchased region map!)
     C2D_DrawRectSolid(0, 0, 0.0f, BOT_W, BOT_H, C2D_Color32(0, 0, 0, 255));
+    int aid = room_region_id(R.id);
+    bool hasAreaMap = (g_mapsOwnedMask & (1u << aid)) != 0;
+    bool hasCompass = tool_is_owned(5) && TOOLS[5].equipped;
+    if (!hasAreaMap) {
+        ui_draw_sc("inv_divider", BOT_W / 2.0f, 66.0f, 1.35f);
+        zh_draw_centered(region_name_loc(aid), BOT_W / 2.0f, 80.0f, 0.62f, C2D_Color32(235, 226, 212, 235));
+        zh_draw_centered((g_lang == LANG_ZH) ? "尚未购买该区域地图"
+                         : (g_lang == LANG_ES ? "Mapa de zona no adquirido" : "Area Map Not Purchased"),
+                         BOT_W / 2.0f, 112.0f, 0.48f, C2D_Color32(195, 186, 180, 220));
+        zh_draw_centered((g_lang == LANG_ZH) ? "请前往城镇商店购买地图"
+                         : (g_lang == LANG_ES ? "Compra el mapa en una tienda" : "Purchase map at a town shop"),
+                         BOT_W / 2.0f, 134.0f, 0.40f, C2D_Color32(150, 144, 142, 200));
+        ui_draw_sc("inv_divider", BOT_W / 2.0f, 166.0f, 1.35f);
+        return;
+    }
+    const char *noCompassHint = (g_lang == LANG_ZH) ? "装备罗盘针以显示当前位置"
+                              : (g_lang == LANG_ES ? "Equipa la brújula para ver posición" : "Equip Compass to show position");
     // Relative world coordinates extracted directly from maps_assets_all.bundle
     typedef struct { const char *id, *spr; float wx, wy; float sc; } MapNode;
     static const MapNode NODES[] = {
@@ -6080,10 +6163,14 @@ static void draw_bottom(void) {
             const Frame *mf = &S_MAPS.frames[om];
             float cx = BOT_W / 2.0f, cy = BOT_H / 2.0f, sc = 0.96f;
             C2D_DrawImageAt(mf->img, floorf(cx - mf->w * sc * 0.5f), floorf(cy - mf->h * sc * 0.5f), 0.5f, NULL, sc, sc);
-            float px = cx - mf->w * sc * 0.5f + (P.x / (float)R.w) * mf->w * sc;
-            float py = cy - mf->h * sc * 0.5f + (1.0f - P.y / (float)R.h) * mf->h * sc;
-            float pulse = 1.05f + 0.18f * sinf(g_uiClock * 6.0f);
-            extra_draw("map_scarab", px, py, 0.72f * pulse, 0.70f);
+            if (hasCompass) {
+                float px = cx - mf->w * sc * 0.5f + (P.x / (float)R.w) * mf->w * sc;
+                float py = cy - mf->h * sc * 0.5f + (1.0f - P.y / (float)R.h) * mf->h * sc;
+                float pulse = 1.05f + 0.18f * sinf(g_uiClock * 6.0f);
+                extra_draw("map_scarab", px, py, 0.72f * pulse, 0.70f);
+            } else {
+                zh_draw_centered(noCompassHint, BOT_W / 2.0f, BOT_H - 22.0f, 0.34f, C2D_Color32(175, 168, 162, 195));
+            }
         }
         return;
     }
@@ -6094,7 +6181,6 @@ static void draw_bottom(void) {
         char mkey[64]; snprintf(mkey, sizeof mkey, "map_%s", R.id);
         int om = spr_named(&S_MAPS, mkey);
         if (om < 0) {
-            int aid = room_region_id(R.id);
             static const char *REG_MAP[16] = {
                 "map_tut_01b", "map_bonetown", "map_tut02", "map_bone_01",
                 "map_dock_01", "map_greymoor_01", "map_shellwood_01", "map_belltown",
@@ -6108,11 +6194,15 @@ static void draw_bottom(void) {
             float cx = BOT_W / 2.0f, cy = BOT_H / 2.0f - 10.0f;
             float sc = fminf(240.0f / fmaxf(1.0f, (float)mf->w), 150.0f / fmaxf(1.0f, (float)mf->h));
             C2D_DrawImageAt(mf->img, floorf(cx - mf->w * sc * 0.5f), floorf(cy - mf->h * sc * 0.5f), 0.5f, NULL, sc, sc);
-            float px = cx - mf->w * sc * 0.5f + fminf(1.0f, fmaxf(0.0f, P.x / (float)R.w)) * mf->w * sc;
-            float py = cy - mf->h * sc * 0.5f + fminf(1.0f, fmaxf(0.0f, 1.0f - P.y / (float)R.h)) * mf->h * sc;
-            float pulse = 1.0f + 0.16f * sinf(g_uiClock * 6.0f);
-            extra_draw("map_scarab", px, py, 0.72f * pulse, 0.70f);
-            zh_draw_centered(R.id, BOT_W / 2.0f, BOT_H - 28.0f, 0.42f, C2D_Color32(235, 228, 218, 225));
+            if (hasCompass) {
+                float px = cx - mf->w * sc * 0.5f + fminf(1.0f, fmaxf(0.0f, P.x / (float)R.w)) * mf->w * sc;
+                float py = cy - mf->h * sc * 0.5f + fminf(1.0f, fmaxf(0.0f, 1.0f - P.y / (float)R.h)) * mf->h * sc;
+                float pulse = 1.0f + 0.16f * sinf(g_uiClock * 6.0f);
+                extra_draw("map_scarab", px, py, 0.72f * pulse, 0.70f);
+                zh_draw_centered(R.id, BOT_W / 2.0f, BOT_H - 28.0f, 0.42f, C2D_Color32(235, 228, 218, 225));
+            } else {
+                zh_draw_centered(noCompassHint, BOT_W / 2.0f, BOT_H - 22.0f, 0.34f, C2D_Color32(175, 168, 162, 195));
+            }
         } else {
             ui_draw_sc("inv_divider", BOT_W / 2.0f, BOT_H / 2.0f - 18.0f, 1.25f);
             zh_draw_centered(R.id, BOT_W / 2.0f, BOT_H / 2.0f - 10.0f, 0.58f, C2D_Color32(235, 230, 225, 220));
@@ -6140,12 +6230,15 @@ static void draw_bottom(void) {
         float cy = BOT_H / 2.0f - (NODES[i].wy - refY) * U2P * 0.74f;
         C2D_DrawImageAt(mf->img, floorf(cx - mf->w * sc * 0.5f), floorf(cy - mf->h * sc * 0.5f),
                         active ? 0.55f : 0.45f, active ? NULL : &dimTint, sc, sc);
-        if (active) {
+        if (active && hasCompass) {
             float px = cx - mf->w * sc * 0.5f + (P.x / (float)R.w) * mf->w * sc;
             float py = cy - mf->h * sc * 0.5f + (1.0f - P.y / (float)R.h) * mf->h * sc;
             float pulse = 1.05f + 0.18f * sinf(g_uiClock * 6.0f);
             extra_draw("map_scarab", px, py, 0.72f * pulse, 0.70f);
         }
+    }
+    if (!hasCompass) {
+        zh_draw_centered(noCompassHint, BOT_W / 2.0f, BOT_H - 22.0f, 0.34f, C2D_Color32(175, 168, 162, 195));
     }
 }
 
@@ -6834,7 +6927,7 @@ int main(void) {
                             snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
                                      (g_lang == LANG_ZH) ? "破败礼拜堂 · 静谧的回响" : (g_lang == LANG_ES ? "Capilla en ruinas · Un eco débil" : "Ruined Chapel · A faint echo"));
                             g_shopMsgT = 3.2f;
-                        } else if (!strcmp(R.id, "bonetown") && !(g_storyFlags & STORY_BONETOWN_WEAK) && P.x < 75.0f) {
+                        } else if (!strcmp(R.id, "bonetown") && !(g_storyFlags & STORY_BONETOWN_WEAK) && P.x < 75.0f && P.onGround && P.y >= 5.5f && (P.x >= 56.0f || P.x <= 51.5f)) {
                             g_weakMode = 2; g_weakT = 18.0f; g_weakShakeCd = 0.1f; g_shakeT = 0.50f;
                         } else if (!strcmp(R.id, "belltown") && !(g_storyFlags & STORY_BELLTOWN_HAUNT)) {
                             g_storyFlags |= STORY_BELLTOWN_HAUNT;
