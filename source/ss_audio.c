@@ -99,6 +99,7 @@ void ss_audio_init(void) {
     load_sfx("roar",       "romfs:/audio/roar.pcm");
     load_sfx("act_card1",  "romfs:/audio/ui_titlecard_pt_1.pcm");
     load_sfx("act_card2",  "romfs:/audio/ui_titlecard_pt_2.pcm");
+    load_sfx("needolin",   "romfs:/audio/needolin.pcm");
 }
 
 void ss_audio_stop_bgm(void) {

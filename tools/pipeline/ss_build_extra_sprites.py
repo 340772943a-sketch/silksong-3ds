@@ -461,19 +461,33 @@ def main():
         else:
             print(f"  MISS map sprite: {src}")
     EXTRA_MAPS = [
-        "tut_04", "tut_05", "bone_01", "bone_10", "dock_01",
-        "greymoor_01", "belltown", "shellwood_01", "song_01",
-        "library_01", "coral_01", "abyss_01", "peak_01", "swamp_01", "bay_01",
+        ("tut_01b",  "Tut_01b"),
+        ("bone_01",  "bone_01"),
+        ("bone_10",  "bone_10"),
+        ("dock_01",  "dock_01"),
+        ("greymoor_01", "greymoor_01"),
+        ("belltown", "belltown"),
+        ("shellwood_01", "shellwood_01"),
+        ("song_01",  "song_01"),
+        ("library_01", "library_01"),
+        ("coral",    "Coral_02"),
+        ("abyss_01", "abyss_01"),
+        ("peak_01",  "peak_01"),
+        ("dust",     "Dust_01"),
+        ("swamp",    "Wide_map__0015_Swamp"),
+        ("ant",      "Ant_02"),
+        ("slab",     "Slab_01"),
+        ("bay_01",   "bay_01"),
     ]
-    for rm in EXTRA_MAPS:
-        key = map_lower.get(rm)
+    for dst_id, src_rm in EXTRA_MAPS:
+        key = map_lower.get(src_rm.lower())
         if not key:
-            cands = sorted(k for kl, k in map_lower.items() if kl.startswith(rm))
+            cands = sorted(k for kl, k in map_lower.items() if kl.startswith(src_rm.lower()))
             key = cands[0] if cands else None
         if key:
-            map_items.append((f"map_{rm}", fit_max(map_sps[key], 132)))
+            map_items.append((f"map_{dst_id}", fit_max(map_sps[key], 124)))
         else:
-            print(f"  MISS extra map slice: {rm}")
+            print(f"  MISS extra map slice: {dst_id} ({src_rm})")
     write_both("ss_maps.spr", map_items, maxsize=512)
 
     # 5. ss_props.spr (cage, bench, grass)

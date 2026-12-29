@@ -357,6 +357,51 @@ def main():
     os.makedirs(os.path.dirname(hd_out), exist_ok=True)
     shutil.copy2(sd_out, hd_out)
 
+    # 9. ss_journal.spr (reelbugboard specimens + bellway_map + tube_map UI art)
+    jitems = []
+    bw_tex, bw_spr, _ = load_bundle_tex_and_sprites("atlases_assets_assets/sprites/_atlases/bellway_map.spriteatlas.bundle")
+    for src, dst, md in [
+        ("List_Selection_Glow", "bw_glow", 140),
+        ("knight_icon", "bw_icon", 24),
+        ("Bellway_Map_0012_Core_Bell_town", "bw_map_bell", 96),
+        ("Bellway_Map_0003_Bone_Forest_core", "bw_map_bone", 96),
+        ("Bellway_Map_0002_City_of_Song_left", "bw_map_song", 96),
+    ]:
+        im = None
+        if src in bw_spr:
+            try: im = bw_spr[src].image.convert("RGBA")
+            except Exception: im = None
+        if im is None and src in bw_tex:
+            try: im = bw_tex[src].read().image.convert("RGBA")
+            except Exception: im = None
+        if im is not None:
+            jitems.append((dst, fit_max(im, md)))
+
+    tb_tex, tb_spr, _ = load_bundle_tex_and_sprites("atlases_assets_assets/sprites/_atlases/tube_map.spriteatlas.bundle")
+    if "tube_cursor0000" in tb_spr:
+        try: jitems.append(("tube_cur", fit_max(tb_spr["tube_cursor0000"].image.convert("RGBA"), 24)))
+        except Exception: pass
+
+    rb_tex, rb_spr, _ = load_bundle_tex_and_sprites("reelbugboard_assets_all.bundle")
+    rb_names = sorted(k for k in set(list(rb_tex.keys()) + list(rb_spr.keys())) if k.startswith("reelbug_board__"))
+    for i, nm in enumerate(pick_even(rb_names, 16)):
+        im = None
+        if nm in rb_tex:
+            try: im = rb_tex[nm].read().image.convert("RGBA")
+            except Exception: im = None
+        if im is None and nm in rb_spr:
+            try: im = rb_spr[nm].image.convert("RGBA")
+            except Exception: im = None
+        if im is not None:
+            jitems.append((f"spec_{i}", fit_max(im, 76)))
+
+    if jitems:
+        sd_j = os.path.join(WORK, "romfs", "gfx", "ss_journal.spr")
+        write_hksp_rgba4(sd_j, jitems, maxsize=512, maxh=512)
+        hd_j = os.path.join(WORK, "romfs_hd", "gfx", "ss_journal.spr")
+        os.makedirs(os.path.dirname(hd_j), exist_ok=True)
+        shutil.copy2(sd_j, hd_j)
+
 
 if __name__ == "__main__":
     main()

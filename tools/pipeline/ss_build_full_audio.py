@@ -31,6 +31,7 @@ CORE_SFX_TARGETS = [
     ("roar.pcm",             "sfxstatic_assets_areacoralareamemoryshared.bundle",  ("roar_wave_generic_new",)),
     ("ui_titlecard_pt_1.pcm","herosfxstatic_assets_all.bundle",                    ("hornet_bind_ready",)),
     ("ui_titlecard_pt_2.pcm","herosfxstatic_assets_all.bundle",                    ("hornet_bind_pt_2",)),
+    ("needolin.pcm",         "gramaphone_assets_all.bundle",                       ("melody_b_needolin_loop",)),
 ]
 
 # Core & area/boss BGM tracks (32kHz stereo OGG for HD, copied to SD as well!)
@@ -66,6 +67,7 @@ BGM_TARGETS = [
     ("bgm_organ.ogg",      "audiocuesstatic_assets_areaorgan.bundle",    None,                    None),
     ("bgm_peak.ogg",       "audiocuesstatic_assets_areapeak.bundle",     None,                    None),
     ("bgm_wilds.ogg",      "audiocuesstatic_assets_areawilds.bundle",    None,                    None),
+    ("bgm_musicbox.ogg",   "gramaphone_assets_all.bundle",               "melody_b_musicbox_gramaphone", None),
 ]
 
 def safe_name(s):

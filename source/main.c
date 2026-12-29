@@ -126,9 +126,11 @@ static float g_hitstopT = 0.0f;
 static float g_currencyT = 0.0f;
 static float g_gateCd = 0.0f;
 static bool  g_menuOpen = false;
-static int   g_menuTab = 1;       /* 0 = Inventory, 1 = Crests & Tools, 2 = World Map */
+static int   g_menuTab = 1;       /* 0 = Inventory, 1 = Crests & Tools, 2 = World Map, 3 = Journal */
 static int   g_toolSel = 0;
 static int   g_invSel = 0;        /* 0..8 on Inventory tab */
+static int   g_jrnSel = 0;        /* 0..15 on Journal tab */
+static int   g_totalKills = 0;
 static float g_mapPanX = 0.0f, g_mapPanY = 0.0f;
 static char  g_visitedRooms[64][24];
 static int   g_roomsVisited = 0;
@@ -411,7 +413,7 @@ typedef struct {
     u16 *nameFrame;
 } SpriteSet;
 
-static SpriteSet S_HORNET, S_UI, S_MAPS, S_ENEMY, S_ENEMY_WORLD, S_FX, S_VFX, S_PROPS, S_TITLE, S_HUDSILK, S_BARRIER, S_COCOON, S_EXTRA, S_COLLECT;
+static SpriteSet S_HORNET, S_UI, S_MAPS, S_ENEMY, S_ENEMY_WORLD, S_FX, S_VFX, S_JOURNAL, S_PROPS, S_TITLE, S_HUDSILK, S_BARRIER, S_COCOON, S_EXTRA, S_COLLECT;
 static float g_splashT = 2.2f;       // Official Team Cherry opening logo splash (ZH/EN)
 static float g_saveIconT = 0.0f;     // Official auto-save checkpoint indicator timer
 static float g_upgPopT = 0.0f;       // Official Spool / Mask / Ability upgrade popup timer
@@ -855,9 +857,59 @@ static void room_free(Room *r) {
     memset(r, 0, sizeof *r);
 }
 
+/* In-memory startup cache for all 14 rooms/*.txt metadata files (total ~524 KB -> ZERO SD I/O on room entry!) */
+typedef struct { char *buf; size_t sz; } TxtCache;
+static TxtCache g_tcSpawns, g_tcWater, g_tcBenches, g_tcGrass, g_tcPickups, g_tcPlats;
+static TxtCache g_tcLadders, g_tcSpools, g_tcBarriers, g_tcProps, g_tcHazards, g_tcUpdrafts, g_tcMechs, g_tcEnemies;
+static bool g_tcReady = false;
+
+static void tc_load(TxtCache *tc, const char *path) {
+    tc->buf = (char *)read_all(path, &tc->sz);
+}
+
+static void room_txt_cache_init(void) {
+    if (g_tcReady) return;
+    g_tcReady = true;
+    tc_load(&g_tcSpawns,   "romfs:/rooms/spawns.txt");
+    tc_load(&g_tcWater,    "romfs:/rooms/water.txt");
+    tc_load(&g_tcBenches,  "romfs:/rooms/benches.txt");
+    tc_load(&g_tcGrass,    "romfs:/rooms/grass.txt");
+    tc_load(&g_tcPickups,  "romfs:/rooms/pickups.txt");
+    tc_load(&g_tcPlats,    "romfs:/rooms/platforms.txt");
+    tc_load(&g_tcLadders,  "romfs:/rooms/ladders.txt");
+    tc_load(&g_tcSpools,   "romfs:/rooms/silk_spools.txt");
+    tc_load(&g_tcBarriers, "romfs:/rooms/barriers.txt");
+    tc_load(&g_tcProps,    "romfs:/rooms/props.txt");
+    tc_load(&g_tcHazards,  "romfs:/rooms/hazards.txt");
+    tc_load(&g_tcUpdrafts, "romfs:/rooms/updrafts.txt");
+    tc_load(&g_tcMechs,    "romfs:/rooms/mechanisms.txt");
+    tc_load(&g_tcEnemies,  "romfs:/rooms/enemies.txt");
+}
+
+static bool tc_next_match(const TxtCache *tc, size_t *pos, const char *id, size_t idLen, char *outLine, size_t outSz) {
+    if (!tc->buf || !tc->sz) return false;
+    size_t p = *pos;
+    while (p < tc->sz) {
+        const char *line = tc->buf + p;
+        const char *nl = (const char *)memchr(line, '\n', tc->sz - p);
+        size_t len = nl ? (size_t)(nl - line) : (tc->sz - p);
+        p += len + (nl ? 1 : 0);
+        if (len > idLen && (line[idLen] == ' ' || line[idLen] == '\t') && memcmp(line, id, idLen) == 0) {
+            size_t cp = len < outSz - 1 ? len : outSz - 1;
+            memcpy(outLine, line, cp);
+            outLine[cp] = 0;
+            *pos = p;
+            return true;
+        }
+    }
+    *pos = p;
+    return false;
+}
+
 static bool room_load(Room *r, const char *id) {
     room_free(r);
     strncpy(r->id, id, 31);
+    size_t idLen = strlen(id);
     char rp[96], lp[96], mp[96];
     snprintf(rp, sizeof rp, "romfs:/rooms/%s.room", id);
     snprintf(lp, sizeof lp, "romfs:/rooms/%s.lyr", id);
@@ -878,14 +930,12 @@ static bool room_load(Room *r, const char *id) {
     memcpy(r->solid, p, sbytes);
     free(buf);
 
-    // Load guaranteed-safe spawn from romfs:/rooms/spawns.txt (covers all 29+ rooms!)
-    FILE *sf = fopen("romfs:/rooms/spawns.txt", "rb");
-    if (sf) {
+    // Load guaranteed-safe spawn from in-memory cache (zero SD I/O!)
+    char tline[192];
+    size_t tpos = 0;
+    if (tc_next_match(&g_tcSpawns, &tpos, id, idLen, tline, sizeof tline)) {
         char rn[40]; float sx = 0, sy = 0;
-        while (fscanf(sf, "%39s %f %f", rn, &sx, &sy) == 3) {
-            if (!strcmp(rn, id)) { r->spawnx = sx; r->spawny = sy; break; }
-        }
-        fclose(sf);
+        if (sscanf(tline, "%39s %f %f", rn, &sx, &sy) == 3) { r->spawnx = sx; r->spawny = sy; }
     }
 
     size_t lsz = 0;
@@ -963,118 +1013,96 @@ static bool room_load(Room *r, const char *id) {
     }
     free(mb);
 
-    // Load real Water regions, RestBenches, and cuttable grass props for this room
-    FILE *wf = fopen("romfs:/rooms/water.txt", "rb");
-    if (wf) {
-        char rn[40]; float x0, y0, x1, y1;
-        while (r->nwaters < MAX_WATERS && fscanf(wf, "%39s %f %f %f %f", rn, &x0, &y0, &x1, &y1) == 5)
-            if (!strcmp(rn, id)) r->waters[r->nwaters++] = (WaterBox){ x0, y0, x1, y1 };
-        fclose(wf);
-    }
-    FILE *bf = fopen("romfs:/rooms/benches.txt", "rb");
-    if (bf) {
-        char rn[40]; float bx, by;
-        while (r->nbenches < MAX_BENCHES && fscanf(bf, "%39s %f %f", rn, &bx, &by) == 3)
-            if (!strcmp(rn, id)) r->benches[r->nbenches++] = (BenchPos){ bx, by };
-        fclose(bf);
-    }
-    FILE *gf = fopen("romfs:/rooms/grass.txt", "rb");
-    if (gf) {
-        char rn[40]; float gx, gy;
-        while (r->ngrass < MAX_GRASS && fscanf(gf, "%39s %f %f", rn, &gx, &gy) == 3)
-            if (!strcmp(rn, id)) r->grass[r->ngrass++] = (GrassProp){ gx, gy, false };
-        fclose(gf);
-    }
-    FILE *pf = fopen("romfs:/rooms/pickups.txt", "rb");
-    if (pf) {
-        char line[128], rn[40], pk[32]; float px, py; int anim = 0;
-        while (r->npickups < MAX_PICKUPS && fgets(line, sizeof line, pf)) {
-            anim = 0;
-            int nf = sscanf(line, "%39s %31s %f %f %d", rn, pk, &px, &py, &anim);
-            if (nf >= 4 && !strcmp(rn, id)) {
+    // Load ALL room metadata from in-memory startup cache (zero SD opens per transition!)
+    {
+        char rn[48];
+        tpos = 0;
+        while (r->nwaters < MAX_WATERS && tc_next_match(&g_tcWater, &tpos, id, idLen, tline, sizeof tline)) {
+            float x0, y0, x1, y1;
+            if (sscanf(tline, "%47s %f %f %f %f", rn, &x0, &y0, &x1, &y1) == 5)
+                r->waters[r->nwaters++] = (WaterBox){ x0, y0, x1, y1 };
+        }
+        tpos = 0;
+        while (r->nbenches < MAX_BENCHES && tc_next_match(&g_tcBenches, &tpos, id, idLen, tline, sizeof tline)) {
+            float bx, by;
+            if (sscanf(tline, "%47s %f %f", rn, &bx, &by) == 3)
+                r->benches[r->nbenches++] = (BenchPos){ bx, by };
+        }
+        tpos = 0;
+        while (r->ngrass < MAX_GRASS && tc_next_match(&g_tcGrass, &tpos, id, idLen, tline, sizeof tline)) {
+            float gx, gy;
+            if (sscanf(tline, "%47s %f %f", rn, &gx, &gy) == 3)
+                r->grass[r->ngrass++] = (GrassProp){ gx, gy, false };
+        }
+        tpos = 0;
+        while (r->npickups < MAX_PICKUPS && tc_next_match(&g_tcPickups, &tpos, id, idLen, tline, sizeof tline)) {
+            char pk[32]; float px, py; int anim = 0;
+            if (sscanf(tline, "%47s %31s %f %f %d", rn, pk, &px, &py, &anim) >= 4) {
                 Pickup *u = &r->pickups[r->npickups++];
                 u->x = px; u->y = py; u->animType = (anim == 1) ? 1 : 0;
                 u->collected = pickup_was_collected(id, pk, px, py);
                 snprintf(u->kind, sizeof u->kind, "%s", pk);
             }
         }
-        fclose(pf);
-    }
-    FILE *plf = fopen("romfs:/rooms/platforms.txt", "rb");
-    if (plf) {
-        char rn[40]; float x0, x1, yt;
-        while (r->nplats < MAX_PLATS && fscanf(plf, "%39s %f %f %f", rn, &x0, &x1, &yt) == 4)
-            if (!strcmp(rn, id)) r->plats[r->nplats++] = (OneWayPlat){ x0, x1, yt };
-        fclose(plf);
-    }
-    FILE *ldf = fopen("romfs:/rooms/ladders.txt", "rb");
-    if (ldf) {
-        char rn[40]; float lx, y0, y1;
-        while (r->nladders < MAX_LADDERS && fscanf(ldf, "%39s %f %f %f", rn, &lx, &y0, &y1) == 4)
-            if (!strcmp(rn, id)) r->ladders[r->nladders++] = (LadderBox){ lx, y0, y1 };
-        fclose(ldf);
-    }
-    FILE *spf = fopen("romfs:/rooms/silk_spools.txt", "rb");
-    if (spf) {
-        char rn[40]; float sx, sy;
-        while (r->nspools < MAX_SPOOLS && fscanf(spf, "%39s %f %f", rn, &sx, &sy) == 3)
-            if (!strcmp(rn, id)) {
+        tpos = 0;
+        while (r->nplats < MAX_PLATS && tc_next_match(&g_tcPlats, &tpos, id, idLen, tline, sizeof tline)) {
+            float x0, x1, yt;
+            if (sscanf(tline, "%47s %f %f %f", rn, &x0, &x1, &yt) == 4)
+                r->plats[r->nplats++] = (OneWayPlat){ x0, x1, yt };
+        }
+        tpos = 0;
+        while (r->nladders < MAX_LADDERS && tc_next_match(&g_tcLadders, &tpos, id, idLen, tline, sizeof tline)) {
+            float lx, y0, y1;
+            if (sscanf(tline, "%47s %f %f %f", rn, &lx, &y0, &y1) == 4)
+                r->ladders[r->nladders++] = (LadderBox){ lx, y0, y1 };
+        }
+        tpos = 0;
+        while (r->nspools < MAX_SPOOLS && tc_next_match(&g_tcSpools, &tpos, id, idLen, tline, sizeof tline)) {
+            float sx, sy;
+            if (sscanf(tline, "%47s %f %f", rn, &sx, &sy) == 3) {
                 bool done = pickup_was_collected(id, "silk_spool", sx, sy);
                 r->spools[r->nspools++] = (SilkSpool){ sx, sy, done };
             }
-        fclose(spf);
-    }
-    FILE *brf = fopen("romfs:/rooms/barriers.txt", "rb");
-    if (brf) {
-        char rn[40]; float x0, y0, x1, y1; int hp, kind;
-        while (r->nbarriers < MAX_BARRIERS && fscanf(brf, "%39s %f %f %f %f %d %d", rn, &x0, &y0, &x1, &y1, &hp, &kind) == 7) {
-            if (!strcmp(rn, id)) {
+        }
+        tpos = 0;
+        while (r->nbarriers < MAX_BARRIERS && tc_next_match(&g_tcBarriers, &tpos, id, idLen, tline, sizeof tline)) {
+            float x0, y0, x1, y1; int hp, kind;
+            if (sscanf(tline, "%47s %f %f %f %f %d %d", rn, &x0, &y0, &x1, &y1, &hp, &kind) == 7) {
                 bool done = pickup_was_collected(id, "barrier", (x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
                 r->barriers[r->nbarriers++] = (Barrier){ x0, y0, x1, y1, done ? 0 : hp, hp, kind, -1, 0.0f, done };
             }
         }
-        fclose(brf);
-    }
-    FILE *prf = fopen("romfs:/rooms/props.txt", "rb");
-    if (prf) {
-        char rn[40]; int kind; float px, py;
-        while (r->nprops < MAX_PROPS && fscanf(prf, "%39s %d %f %f", rn, &kind, &px, &py) == 4) {
-            if (!strcmp(rn, id)) {
+        tpos = 0;
+        while (r->nprops < MAX_PROPS && tc_next_match(&g_tcProps, &tpos, id, idLen, tline, sizeof tline)) {
+            int kind; float px, py;
+            if (sscanf(tline, "%47s %d %f %f", rn, &kind, &px, &py) == 4) {
                 int hp = (kind == 1) ? 3 : ((kind == 0) ? 2 : 1);
-                bool done = false;
-                if (kind == 0 || kind == 1)
-                    done = pickup_was_collected(id, kind == 0 ? "prop_rosary" : "prop_fossil", px, py);
+                bool done = (kind == 0 || kind == 1) && pickup_was_collected(id, kind == 0 ? "prop_rosary" : "prop_fossil", px, py);
                 r->props[r->nprops++] = (RoomProp){ px, py, kind, done ? 0 : hp, -1, 0.0f, done };
             }
         }
-        fclose(prf);
-    }
-    FILE *hzf = fopen("romfs:/rooms/hazards.txt", "rb");
-    if (hzf) {
-        char rn[48]; float x0, y0, x1, y1; int kind;
-        while (r->nhazards < MAX_HAZARDS && fscanf(hzf, "%47s %f %f %f %f %d", rn, &x0, &y0, &x1, &y1, &kind) == 6)
-            if (!strcmp(rn, id)) r->hazards[r->nhazards++] = (HazardBox){ x0, y0, x1, y1, kind };
-        fclose(hzf);
-    }
-    FILE *udf = fopen("romfs:/rooms/updrafts.txt", "rb");
-    if (udf) {
-        char rn[48]; float x0, y0, x1, y1;
-        while (r->nupdrafts < MAX_UPDRAFTS && fscanf(udf, "%47s %f %f %f %f", rn, &x0, &y0, &x1, &y1) == 5)
-            if (!strcmp(rn, id)) r->updrafts[r->nupdrafts++] = (UpdraftBox){ x0, y0, x1, y1 };
-        fclose(udf);
-    }
-    FILE *mcf = fopen("romfs:/rooms/mechanisms.txt", "rb");
-    if (mcf) {
-        char rn[48]; int kind; float mx, my;
-        while (r->nmechs < MAX_MECHS && fscanf(mcf, "%47s %d %f %f", rn, &kind, &mx, &my) == 4) {
-            if (!strcmp(rn, id)) {
+        tpos = 0;
+        while (r->nhazards < MAX_HAZARDS && tc_next_match(&g_tcHazards, &tpos, id, idLen, tline, sizeof tline)) {
+            float x0, y0, x1, y1; int kind;
+            if (sscanf(tline, "%47s %f %f %f %f %d", rn, &x0, &y0, &x1, &y1, &kind) == 6)
+                r->hazards[r->nhazards++] = (HazardBox){ x0, y0, x1, y1, kind };
+        }
+        tpos = 0;
+        while (r->nupdrafts < MAX_UPDRAFTS && tc_next_match(&g_tcUpdrafts, &tpos, id, idLen, tline, sizeof tline)) {
+            float x0, y0, x1, y1;
+            if (sscanf(tline, "%47s %f %f %f %f", rn, &x0, &y0, &x1, &y1) == 5)
+                r->updrafts[r->nupdrafts++] = (UpdraftBox){ x0, y0, x1, y1 };
+        }
+        tpos = 0;
+        while (r->nmechs < MAX_MECHS && tc_next_match(&g_tcMechs, &tpos, id, idLen, tline, sizeof tline)) {
+            int kind; float mx, my;
+            if (sscanf(tline, "%47s %d %f %f", rn, &kind, &mx, &my) == 4) {
                 char mk[32]; snprintf(mk, sizeof mk, "mech_%d", kind);
                 bool done = (kind != 3) && pickup_was_collected(id, mk, mx, my);
                 int hp = (kind == 0) ? 2 : 1;
                 r->mechs[r->nmechs++] = (MechObj){ mx, my, kind, hp, done };
             }
         }
-        fclose(mcf);
     }
     return true;
 }
@@ -1108,8 +1136,8 @@ static bool layer_ensure_tile(Room *r, Layer *L, int idx) {
         if (L->lastUsed) L->lastUsed[idx] = g_drawFrame;
         return true;
     }
-    // Budget CPU zlib decompression per frame: fast during fade-in (16/frame), smooth 3/frame while scrolling!
-    int tileBudget = (g_fadeT > 0.05f) ? 16 : 3;
+    // Smoother per-frame CPU zlib decompression budget (pre-warmed on room entry!)
+    int tileBudget = (g_fadeT > 0.05f) ? 6 : 4;
     if (g_tilesDecodedThisFrame >= tileBudget) return false;
     while (g_loadedTiles >= MAX_LOADED_TILES) {
         if (!room_evict_lru_tile(r)) break;
@@ -1122,9 +1150,9 @@ static bool layer_ensure_tile(Room *r, Layer *L, int idx) {
         if (!room_evict_lru_tile(r)) return false;
     }
     unsigned int outLen = rawSz;
-    int rc = hk_zlib_uncompress(g_tileDecBuf, &outLen, r->lyrFile + L->offs[idx], L->csz[idx]);
+    int rc = hk_zlib_uncompress(L->tex[idx].data ? (u8 *)L->tex[idx].data : g_tileDecBuf, &outLen, r->lyrFile + L->offs[idx], L->csz[idx]);
     if (rc != 0) { C3D_TexDelete(&L->tex[idx]); return false; }
-    memcpy(L->tex[idx].data, g_tileDecBuf, rawSz);
+    if (!L->tex[idx].data) memcpy(L->tex[idx].data, g_tileDecBuf, rawSz);
     GSPGPU_FlushDataCache(L->tex[idx].data, rawSz);
     C3D_TexSetFilter(&L->tex[idx], GPU_LINEAR, GPU_LINEAR);
     C3D_TexSetWrap(&L->tex[idx], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
@@ -1133,6 +1161,40 @@ static bool layer_ensure_tile(Room *r, Layer *L, int idx) {
     g_loadedTiles++;
     g_tilesDecodedThisFrame++;
     return true;
+}
+
+static void room_prewarm_viewport(Room *r, float cx, float cy, int maxTiles) {
+    float drawScale = PPU / (r->layerPpu > 0 ? r->layerPpu : 16.0f);
+    int tp = r->tilePx;
+    float tileW = tp * drawScale;
+    if (tileW <= 0.0f || r->nlayers <= 0) return;
+    int decoded = 0;
+    for (int pass = 0; pass < 2 && decoded < maxTiles; pass++) {
+        for (int li = 0; li < r->nlayers && decoded < maxTiles; li++) {
+            Layer *L = &r->layers[li];
+            bool prio = (L->front == 0 && fabsf(L->F - 1.0f) < 0.25f);
+            if ((pass == 0) != prio) continue;
+            float ox = floorf(TOP_W / 2.0f - cx * PPU);
+            float oy = floorf(TOP_H / 2.0f - ((float)r->h - cy) * PPU);
+            int i0 = (int)floorf(-ox / tileW);
+            int i1 = (int)ceilf((TOP_W - ox) / tileW);
+            int j0 = (int)floorf(-oy / tileW);
+            int j1 = (int)ceilf((TOP_H - oy) / tileW);
+            if (i0 < 0) i0 = 0;
+            if (j0 < 0) j0 = 0;
+            if (i1 >= L->tx) i1 = L->tx - 1;
+            if (j1 >= L->ty) j1 = L->ty - 1;
+            for (int j = j0; j <= j1 && decoded < maxTiles; j++) {
+                for (int i = i0; i <= i1 && decoded < maxTiles; i++) {
+                    int idx = L->grid[j * L->tx + i];
+                    if (idx < 0 || L->loaded[idx]) continue;
+                    g_tilesDecodedThisFrame = 0;
+                    if (layer_ensure_tile(r, L, idx)) decoded++;
+                }
+            }
+        }
+    }
+    g_tilesDecodedThisFrame = 0;
 }
 
 static void room_draw_layers(Room *r, float camx, float camy, bool wantFront) {
@@ -1618,14 +1680,13 @@ static void spawn_enemies_for_room(const char *id) {
     memset(g_parts, 0, sizeof g_parts);
     memset(g_proj, 0, sizeof g_proj);
 
-    // Load ALL authentic Unity HealthManager enemies from romfs:/rooms/enemies.txt
+    // Load ALL authentic Unity HealthManager enemies from in-memory cache (zero SD I/O!)
     // Format: room kind hp geo shards x y name
-    FILE *ef = fopen("romfs:/rooms/enemies.txt", "rb");
-    if (ef) {
-        char rn[40], ek[24], enm[48]; int hp = 15, geo = 0, sh = 0; float ex = 0, ey = 0;
-        while (g_nEnemies < MAX_ENEMIES &&
-               fscanf(ef, "%39s %23s %d %d %d %f %f %47s", rn, ek, &hp, &geo, &sh, &ex, &ey, enm) == 8) {
-            if (strcmp(rn, id)) continue;
+    {
+        char eline[192], rn[40], ek[24], enm[48]; int hp = 15, geo = 0, sh = 0; float ex = 0, ey = 0;
+        size_t epos = 0, idLen = strlen(id);
+        while (g_nEnemies < MAX_ENEMIES && tc_next_match(&g_tcEnemies, &epos, id, idLen, eline, sizeof eline)) {
+            if (sscanf(eline, "%39s %23s %d %d %d %f %f %47s", rn, ek, &hp, &geo, &sh, &ex, &ey, enm) != 8) continue;
             bool isBoss = !strncmp(ek, "boss", 4);
             if (isBoss) {
                 // Skip non-combat ambient fly-bys, multi-part boss body coils/spikes/butts, replaced dev objects, & invincible 9999+ HP helpers!
@@ -1706,7 +1767,6 @@ static void spawn_enemies_for_room(const char *id) {
                 snprintf(e->name, sizeof e->name, "%s", enm);
             }
         }
-        fclose(ef);
     }
 }
 
@@ -1855,6 +1915,7 @@ static void enter_room_gate(const char *id, const char *entryGate) {
     memset(g_eshots, 0, sizeof g_eshots);
     g_bossMoveCycle = 0;
     spawn_enemies_for_room(id);
+    room_prewarm_viewport(&R, camx, camy, 20);
     play_room_bgm(id);
 #ifdef __HOST__
     if (P.hasQuill) HMET.roomsMapped++;
@@ -1883,6 +1944,7 @@ static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     memset(g_eshots, 0, sizeof g_eshots);
     g_bossMoveCycle = 0;
     spawn_enemies_for_room(id);
+    room_prewarm_viewport(&R, camx, camy, 20);
     play_room_bgm(id);
 #ifdef __HOST__
     if (P.hasQuill) HMET.roomsMapped++;
@@ -2619,6 +2681,7 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
         }
     }
     if (e->hp <= 0) {
+        g_totalKills++;
 #ifdef __HOST__
         HMET.enemiesKilled++;
 #endif
@@ -3633,7 +3696,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
 #endif
         } else if (downHeld && P.hasNeedolin && P.onGround) {
             P.needolinT = 0.60f;
-            ss_audio_sfx("bind");
+            ss_audio_sfx("needolin");
             vfx_spawn("dream_", 4, P.x, P.y + 1.0f, 0.50f, 0.80f, 1.45f, false, true);
             vfx_spawn("rping_", 3, P.x, P.y + 1.1f, 0.45f, 0.70f, 1.35f, false, true);
             vfx_spawn("dream_wisp", 1, P.x, P.y + 1.5f, 0.65f, 0.60f, 1.10f, false, true);
@@ -5269,23 +5332,24 @@ static void draw_top(void) {
         ui_draw_sc("inv_divider", TOP_W - 102.0f + hdx, TOP_H - 22.0f, 0.90f);
     }
 
-    // SELECT overlay: Authentic 3-tab Silksong Menu (Left=Inventory, Center=Crests/Tools, Right=World Map)
+    // SELECT overlay: Authentic 4-tab Silksong Menu (Inventory / Crests / Map / Journal)
     if (g_menuOpen) {
         C2D_DrawRectSolid(0, 0, 0.80f, TOP_W, TOP_H, C2D_Color32(6, 4, 9, 232));
         ui_draw_sc("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.48f);
 
-        // Shared Top Tab Bar (L / R switch between Inventory, Crests, Map)
-        static const char *TAB_ICON[3] = { "tab_inv", "tab_crest", "tab_map" };
-        static const char *TAB_ZH[3]   = { "物品", "纹章", "地图" };
-        static const char *TAB_EN[3]   = { "Inventory", "Crests", "Map" };
-        static const char *TAB_ES[3]   = { "Inventario", "Emblemas", "Mapa" };
-        zh_draw("◀ L", 112.0f, 8.0f, 0.38f, C2D_Color32(195, 185, 188, 210));
-        zh_draw("R ▶", TOP_W - 134.0f, 8.0f, 0.38f, C2D_Color32(195, 185, 188, 210));
-        for (int t = 0; t < 3; t++) {
-            float tx = TOP_W / 2.0f + (t - 1) * 44.0f;
+        // Shared Top Tab Bar (L / R switch between 4 tabs)
+        static const char *TAB_ICON[4] = { "tab_inv", "tab_crest", "tab_map", "inv_spell_core" };
+        static const char *TAB_ZH[4]   = { "物品", "纹章", "地图", "图鉴" };
+        static const char *TAB_EN[4]   = { "Inventory", "Crests", "Map", "Journal" };
+        static const char *TAB_ES[4]   = { "Inventario", "Emblemas", "Mapa", "Diario" };
+        zh_draw("◀ L", 86.0f, 8.0f, 0.38f, C2D_Color32(195, 185, 188, 210));
+        zh_draw("R ▶", TOP_W - 108.0f, 8.0f, 0.38f, C2D_Color32(195, 185, 188, 210));
+        for (int t = 0; t < 4; t++) {
+            float tx = TOP_W / 2.0f + (t - 1.5f) * 42.0f;
             bool act = (t == g_menuTab);
-            ui_draw_sc_z(TAB_ICON[t], tx, 14.0f, act ? 0.68f : 0.44f, 0.85f);
-            if (act) C2D_DrawRectSolid(tx - 16.0f, 26.0f, 0.86f, 32.0f, 1.5f, C2D_Color32(255, 244, 218, 240));
+            float baseSc = (t == 3) ? (act ? 0.42f : 0.28f) : (act ? 0.68f : 0.44f);
+            ui_draw_sc_z(TAB_ICON[t], tx, 14.0f, baseSc, 0.85f);
+            if (act) C2D_DrawRectSolid(tx - 15.0f, 26.0f, 0.86f, 30.0f, 1.5f, C2D_Color32(255, 244, 218, 240));
         }
         const char *tabName = (g_lang == LANG_ZH) ? TAB_ZH[g_menuTab] : (g_lang == LANG_ES ? TAB_ES[g_menuTab] : TAB_EN[g_menuTab]);
         zh_draw_centered(tabName, TOP_W / 2.0f, 28.0f, 0.36f, C2D_Color32(248, 236, 214, 235));
@@ -5439,7 +5503,7 @@ static void draw_top(void) {
             }
             zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · ◀/▶ 纹章 · ↑/↓ 工具 · A 装卸 · B 关闭" : "L/R Tab · ◀/▶ Crest · ↑/↓ Tool · A Toggle · B Close",
                              TOP_W / 2.0f, 224.0f, 0.32f, C2D_Color32(180, 174, 182, 205));
-        } else {
+        } else if (g_menuTab == 2) {
             /* ---------- TAB 2: PHARLOOM WORLD MAP ---------- */
             typedef struct { int aid; float x, y; const char *zh, *en; u8 r, g, b; } MapReg;
             static const MapReg REGS[14] = {
@@ -5502,30 +5566,86 @@ static void draw_top(void) {
             zh_draw_centered(mInfo, TOP_W / 2.0f, 210.0f, 0.34f, C2D_Color32(240, 232, 216, 240));
             zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · 方向键平移地图 · A 复位 · B 关闭" : "L/R Tab · D-Pad Pan · A Reset · B Close",
                              TOP_W / 2.0f, 224.0f, 0.32f, C2D_Color32(180, 174, 182, 205));
+        } else {
+            /* ---------- TAB 3: HUNTER'S SPECIMEN BOARD (reelbugboard real art!) ---------- */
+            static const char *SP_ZH[16] = {
+                "深海飞虫", "海萤幼体", "沼泽水蛆", "苔壳幼虫", "骨原蠕虫", "岩刺海胆", "赤翼飞虫", "风筝虫",
+                "甲壳游虫", "冰晶蝇", "巨型冰蝇", "海湾水母", "蓝血水母", "海马虫", "深湾蠕虫", "骨底爬虫"
+            };
+            static const char *SP_EN[16] = {
+                "Baydeep Fly", "Sea Slug", "Muckbaby", "Pondbaby", "Bone Worm", "Bone Urchin", "Redwing", "Kite Bug",
+                "Shardswimmer", "Iceflake", "Grand Flake", "Bay Jelly", "Lifeblood Jelly", "Seahorse", "Deep Worm", "Scuttler"
+            };
+            int page = g_jrnSel / 8;
+            for (int k = 0; k < 8; k++) {
+                int si = page * 8 + k;
+                float cxp = 58.0f + (k % 4) * 94.0f;
+                float cyp = 76.0f + (k / 4) * 66.0f;
+                bool sel = (si == g_jrnSel);
+                C2D_DrawRectSolid(cxp - 40.0f, cyp - 26.0f, 0.82f, 80.0f, 52.0f,
+                                  sel ? C2D_Color32(84, 28, 38, 225) : C2D_Color32(22, 18, 26, 205));
+                if (sel) {
+                    C2D_DrawRectSolid(cxp - 40.0f, cyp - 26.0f, 0.83f, 80.0f, 1.5f, C2D_Color32(255, 240, 205, 255));
+                    int fi_cur = spr_named(&S_JOURNAL, "tube_cur");
+                    if (fi_cur >= 0) {
+                        const Frame *cf = &S_JOURNAL.frames[fi_cur];
+                        C2D_DrawImageAt(cf->img, floorf(cxp - 38.0f), floorf(cyp - 24.0f), 0.87f, NULL, 0.72f, 0.72f);
+                    }
+                }
+                char sn[16]; snprintf(sn, sizeof sn, "spec_%d", si);
+                int fi = spr_named(&S_JOURNAL, sn);
+                if (fi >= 0) {
+                    const Frame *sf = &S_JOURNAL.frames[fi];
+                    float sc = fminf(70.0f / fmaxf(1.0f, (float)sf->w), 36.0f / fmaxf(1.0f, (float)sf->h));
+                    C2D_DrawImageAt(sf->img, floorf(cxp + sf->ox * sc), floorf(cyp - 6.0f + sf->oy * sc), 0.85f, NULL, sc, sc);
+                }
+                zh_draw_centered((g_lang == LANG_ZH) ? SP_ZH[si] : SP_EN[si], cxp, cyp + 12.0f, 0.29f,
+                                 sel ? C2D_Color32(255, 250, 240, 255) : C2D_Color32(205, 198, 196, 225));
+            }
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 194.0f, 1.80f, 0.84f);
+            char jInfo[112];
+            snprintf(jInfo, sizeof jInfo, "%s  ·  %d/16  |  %s: %d  |  %s: %d/2",
+                     (g_lang == LANG_ZH) ? SP_ZH[g_jrnSel] : SP_EN[g_jrnSel], g_jrnSel + 1,
+                     (g_lang == LANG_ZH) ? "已击败" : "Kills", g_totalKills,
+                     (g_lang == LANG_ZH) ? "页" : "Page", page + 1);
+            zh_draw_centered(jInfo, TOP_W / 2.0f, 200.0f, 0.36f, C2D_Color32(246, 236, 214, 245));
+            zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · 方向键翻阅标本 · B 关闭" : "L/R Tab · D-Pad Browse · B Close",
+                             TOP_W / 2.0f, 222.0f, 0.32f, C2D_Color32(180, 174, 182, 205));
         }
     }
-    // Bellway Fast Travel Overlay
+    // Authentic Bellway Fast Travel Overlay (using real bellway_map & tube_map sprites!)
     if (g_bellwayOpen) {
-        C2D_DrawRectSolid(34, 18, 0.88f, TOP_W - 68, TOP_H - 36, C2D_Color32(18, 12, 16, 238));
-        C2D_DrawRectangle(34, 18, 0.89f, TOP_W - 68, TOP_H - 36,
-            C2D_Color32(215, 195, 160, 220), C2D_Color32(215, 195, 160, 220),
-            C2D_Color32(215, 195, 160, 220), C2D_Color32(215, 195, 160, 220));
+        C2D_DrawRectSolid(0, 0, 0.87f, TOP_W, TOP_H, C2D_Color32(6, 4, 10, 228));
+        ui_draw_sc_z("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.48f, 0.875f);
         zh_draw_centered((g_lang == LANG_ZH) ? "钟道快速传送" : (g_lang == LANG_ES ? "Viaje Rápido" : "Bellway Fast Travel"),
-                         TOP_W / 2.0f, 24, 0.62f, C2D_Color32(255, 240, 210, 255));
-        float rowY = 50.0f;
+                         TOP_W / 2.0f, 14.0f, 0.62f, C2D_Color32(255, 242, 212, 255));
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 38.0f, 1.72f, 0.88f);
+        // Decorative real Bellway network map art on the right
+        int bm1 = spr_named(&S_JOURNAL, "bw_map_song"), bm2 = spr_named(&S_JOURNAL, "bw_map_bell"), bm3 = spr_named(&S_JOURNAL, "bw_map_bone");
+        if (bm1 >= 0) { const Frame *f = &S_JOURNAL.frames[bm1]; C2D_DrawImageAt(f->img, 266, 52, 0.88f, NULL, 0.85f, 0.85f); }
+        if (bm2 >= 0) { const Frame *f = &S_JOURNAL.frames[bm2]; C2D_DrawImageAt(f->img, 266, 106, 0.88f, NULL, 0.85f, 0.85f); }
+        if (bm3 >= 0) { const Frame *f = &S_JOURNAL.frames[bm3]; C2D_DrawImageAt(f->img, 266, 152, 0.88f, NULL, 0.85f, 0.85f); }
+        float rowY = 48.0f;
         int shown = 0;
         for (int bi = 0; bi < NUM_BELLWAYS; bi++) {
             if (!(g_bellwayMask & (1u << bi))) continue;
             bool sel = (bi == g_bellwaySel);
             const char *bn = (g_lang == LANG_ZH) ? BELLWAYS[bi].zh : (g_lang == LANG_ES ? BELLWAYS[bi].es : BELLWAYS[bi].en);
-            if (sel) C2D_DrawRectSolid(48, rowY - 2, 0.89f, TOP_W - 96, 18, C2D_Color32(115, 38, 46, 220));
-            zh_draw(bn, 62, rowY, 0.50f, sel ? C2D_Color32(255, 250, 230, 255) : C2D_Color32(205, 198, 190, 230));
+            if (sel) {
+                int gl = spr_named(&S_JOURNAL, "bw_glow");
+                if (gl >= 0) { const Frame *gf = &S_JOURNAL.frames[gl]; C2D_DrawImageAt(gf->img, 36, floorf(rowY - 2), 0.885f, NULL, 1.45f, 0.90f); }
+                else C2D_DrawRectSolid(38, rowY - 2, 0.885f, 200, 18, C2D_Color32(115, 38, 46, 220));
+                int ic = spr_named(&S_JOURNAL, "bw_icon");
+                if (ic >= 0) { const Frame *ifm = &S_JOURNAL.frames[ic]; C2D_DrawImageAt(ifm->img, 42, floorf(rowY - 1), 0.895f, NULL, 0.85f, 0.85f); }
+            }
+            zh_draw(bn, 66, rowY, 0.46f, sel ? C2D_Color32(255, 250, 232, 255) : C2D_Color32(205, 198, 190, 225));
             rowY += 20.0f;
             shown++;
         }
-        if (shown == 0) zh_draw_centered("bellway_01", TOP_W / 2.0f, 96, 0.54f, C2D_Color32(255, 240, 210, 255));
+        if (shown == 0) zh_draw_centered("bellway_01", 136, 96, 0.54f, C2D_Color32(255, 240, 210, 255));
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 30.0f, 1.72f, 0.88f);
         zh_draw_centered((g_lang == LANG_ZH) ? "↑/↓ 选择 · A 传送 · B 关闭" : (g_lang == LANG_ES ? "↑/↓ · A Viajar · B Cerrar" : "↑/↓ · A Travel · B Close"),
-                         TOP_W / 2.0f, TOP_H - 36, 0.42f, C2D_Color32(210, 200, 190, 230));
+                         TOP_W / 2.0f, TOP_H - 22.0f, 0.36f, C2D_Color32(210, 200, 190, 225));
     }
     // Authentic Silksong Merchant Shop Overlay (ZERO hand-drawn UI!)
     if (g_shopOpen) {
@@ -5970,16 +6090,16 @@ static void draw_bottom(void) {
 
     bool isTut = (!strcmp(R.id, "tut_01") || !strcmp(R.id, "tut_02") || !strcmp(R.id, "tut_03"));
     if (!isTut) {
-        // Real hand-drawn map slice lookup (exact room first, then major area representative!)
-        char mkey[40]; snprintf(mkey, sizeof mkey, "map_%s", R.id);
+        // Real hand-drawn map slice lookup (exact room first, then 16/16 major area representative!)
+        char mkey[64]; snprintf(mkey, sizeof mkey, "map_%s", R.id);
         int om = spr_named(&S_MAPS, mkey);
         if (om < 0) {
             int aid = room_region_id(R.id);
             static const char *REG_MAP[16] = {
-                "map_tut01", "map_bonetown", "map_tut02", "map_bone_01",
+                "map_tut_01b", "map_bonetown", "map_tut02", "map_bone_01",
                 "map_dock_01", "map_greymoor_01", "map_shellwood_01", "map_belltown",
-                "map_song_01", "map_bone_10", "map_abyss_01", "map_bay_01",
-                "map_bone_10", "map_peak_01", "map_greymoor_01", "map_library_01"
+                "map_song_01", "map_coral", "map_abyss_01", "map_bay_01",
+                "map_ant", "map_peak_01", "map_dust", "map_slab"
             };
             om = spr_named(&S_MAPS, REG_MAP[aid]);
         }
@@ -6186,6 +6306,8 @@ int main(void) {
     spr_load(&S_ENEMY_WORLD, "romfs:/gfx/enemies_world.spr");
     spr_load(&S_FX, "romfs:/gfx/ss_fx.spr");
     spr_load(&S_VFX, "romfs:/gfx/ss_vfx.spr");
+    spr_load(&S_JOURNAL, "romfs:/gfx/ss_journal.spr");
+    room_txt_cache_init();
     spr_load(&S_PROPS, "romfs:/gfx/ss_props.spr");
     spr_load(&S_TITLE, "romfs:/gfx/ss_title.spr");
     spr_load(&S_HUDSILK, "romfs:/gfx/ss_hud_silk.spr");
@@ -6605,8 +6727,8 @@ int main(void) {
             } else {
                 if (down & KEY_SELECT) g_menuOpen = !g_menuOpen;
                 if (g_menuOpen) {
-                    if (down & KEY_L) { g_menuTab = (g_menuTab + 2) % 3; ss_audio_sfx("hit"); }
-                    if (down & KEY_R) { g_menuTab = (g_menuTab + 1) % 3; ss_audio_sfx("hit"); }
+                    if (down & KEY_L) { g_menuTab = (g_menuTab + 3) % 4; ss_audio_sfx("hit"); }
+                    if (down & KEY_R) { g_menuTab = (g_menuTab + 1) % 4; ss_audio_sfx("hit"); }
                     if (g_menuTab == 0) {
                         if (down & KEY_DUP)   g_invSel = (g_invSel + 8) % 9;
                         if (down & KEY_DDOWN) g_invSel = (g_invSel + 1) % 9;
@@ -6634,7 +6756,7 @@ int main(void) {
                             if (tool_is_owned(g_toolSel)) TOOLS[g_toolSel].equipped = !TOOLS[g_toolSel].equipped;
                             else { snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "尚未获得该工具" : "Tool not owned"); g_shopMsgT = 1.4f; }
                         }
-                    } else {
+                    } else if (g_menuTab == 2) {
                         float ps = 95.0f * dt;
                         if (held & KEY_DLEFT)  g_mapPanX += ps;
                         if (held & KEY_DRIGHT) g_mapPanX -= ps;
@@ -6645,6 +6767,11 @@ int main(void) {
                         if (g_mapPanY < -90.0f)  g_mapPanY = -90.0f;
                         if (g_mapPanY >  90.0f)  g_mapPanY =  90.0f;
                         if (down & KEY_A) { g_mapPanX = 0.0f; g_mapPanY = 0.0f; }
+                    } else {
+                        if (down & KEY_DLEFT)  { g_jrnSel = (g_jrnSel + 15) % 16; ss_audio_sfx("hit"); }
+                        if (down & KEY_DRIGHT) { g_jrnSel = (g_jrnSel + 1) % 16;  ss_audio_sfx("hit"); }
+                        if (down & KEY_DUP)    { g_jrnSel = (g_jrnSel + 12) % 16; ss_audio_sfx("hit"); }
+                        if (down & KEY_DDOWN)  { g_jrnSel = (g_jrnSel + 4) % 16;  ss_audio_sfx("hit"); }
                     }
                     if (down & KEY_B) g_menuOpen = false;
                 }
