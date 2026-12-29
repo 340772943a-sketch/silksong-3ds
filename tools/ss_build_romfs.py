@@ -44,6 +44,7 @@ REQUIRED_PIPELINE_SCRIPTS = [
     "ss_build_orig_ui.py",
     "ss_build_hud_silk.py",
     "ss_build_extra_sprites.py",
+    "ss_build_vfx_sprites.py",
     "ss_build_room.py",
     "ss_bake_all_rooms.py",
     "ss_bake_hd_rooms.py",
@@ -449,6 +450,7 @@ def main() -> None:
     run_stage(pipe_dir, "ss_build_orig_ui.py", env, "[4/7] Building original UI sprites (ss_ui.spr)")
     run_stage(pipe_dir, "ss_build_hud_silk.py", env, "[4/7] Building HUD silk spool sprites (ss_hud_silk.spr)")
     run_stage(pipe_dir, "ss_build_extra_sprites.py", env, "[4/7] Building cocoon & extra UI sprites")
+    run_stage(pipe_dir, "ss_build_vfx_sprites.py", env, "[4/7] Building cutscene & combat VFX sprites (ss_vfx.spr)", optional=True)
 
     # Stage 5: Bake SD (and 2x HD when --mode hd) room visual layers
     run_stage(pipe_dir, "ss_bake_all_rooms.py", env, "[5/7] Baking SD room visual layers (.lyr)")

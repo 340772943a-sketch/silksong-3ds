@@ -411,7 +411,7 @@ typedef struct {
     u16 *nameFrame;
 } SpriteSet;
 
-static SpriteSet S_HORNET, S_UI, S_MAPS, S_ENEMY, S_ENEMY_WORLD, S_FX, S_PROPS, S_TITLE, S_HUDSILK, S_BARRIER, S_COCOON, S_EXTRA, S_COLLECT;
+static SpriteSet S_HORNET, S_UI, S_MAPS, S_ENEMY, S_ENEMY_WORLD, S_FX, S_VFX, S_PROPS, S_TITLE, S_HUDSILK, S_BARRIER, S_COCOON, S_EXTRA, S_COLLECT;
 static float g_splashT = 2.2f;       // Official Team Cherry opening logo splash (ZH/EN)
 static float g_saveIconT = 0.0f;     // Official auto-save checkpoint indicator timer
 static float g_upgPopT = 0.0f;       // Official Spool / Mask / Ability upgrade popup timer
@@ -478,6 +478,9 @@ static bool  g_wakePending = false;
 #define STORY_BONETOWN_WEAK  (1u << 3)
 #define STORY_BELLTOWN_HAUNT (1u << 4)
 #define STORY_CITADEL_ARRIVE (1u << 5)
+#define STORY_LACE_INTRO     (1u << 6)
+#define STORY_ACT3_INTRO     (1u << 7)
+#define STORY_ENDING_A       (1u << 8)
 
 static u32   g_storyFlags = 0;
 static float g_weakT = 0.0f;      /* >0: Hornet staggered/weak but playable */
@@ -1453,6 +1456,86 @@ static void draw_parts(float cx, float cy) {
     set_additive(false);
 }
 
+/* ==================== Animated Real PC Silksong VFX Pool (ss_vfx.spr) ==================== */
+static void vfx_draw(const char *name, float cx, float cy, float sc, float z, bool flipX, u8 alpha) {
+    int fi = spr_named(&S_VFX, name);
+    if (fi < 0 || alpha < 2) return;
+    const Frame *f = &S_VFX.frames[fi];
+    C2D_ImageTint tint;
+    const C2D_ImageTint *useT = NULL;
+    if (alpha < 252) {
+        C2D_PlainImageTint(&tint, C2D_Color32(255, 255, 255, alpha), 0.0f);
+        /* Note: tint alpha multiplier on citro2d uses blend=1.0 when tinting alpha */
+        tint.corners[0].color = tint.corners[1].color = tint.corners[2].color = tint.corners[3].color = C2D_Color32(255, 255, 255, alpha);
+        tint.corners[0].blend = tint.corners[1].blend = tint.corners[2].blend = tint.corners[3].blend = 0.35f;
+        useT = &tint;
+    }
+    if (!flipX) {
+        C2D_DrawImageAt(f->img, floorf(cx + f->ox * sc), floorf(cy + f->oy * sc), z, useT, sc, sc);
+    } else {
+        Tex3DS_SubTexture ms = f->sub;
+        float tl = ms.left; ms.left = ms.right; ms.right = tl;
+        C2D_Image mi = { f->img.tex, &ms };
+        C2D_DrawImageAt(mi, floorf(cx - (f->ox + f->w) * sc), floorf(cy + f->oy * sc), z, useT, sc, sc);
+    }
+}
+
+#define MAX_VFX 24
+typedef struct {
+    bool active, flipX, additive;
+    char prefix[20];
+    int nframes;
+    float x, y, t, dur, sc0, sc1;
+} VfxInst;
+static VfxInst g_vfx[MAX_VFX];
+
+static void vfx_spawn(const char *prefix, int nframes, float x, float y, float dur, float sc0, float sc1, bool flipX, bool additive) {
+    if (!prefix || nframes < 1 || dur <= 0.0f) return;
+    int slot = -1;
+    float oldest = -1.0f;
+    for (int i = 0; i < MAX_VFX; i++) {
+        if (!g_vfx[i].active) { slot = i; break; }
+        float frac = g_vfx[i].t / g_vfx[i].dur;
+        if (frac > oldest) { oldest = frac; slot = i; }
+    }
+    if (slot < 0) slot = 0;
+    VfxInst *v = &g_vfx[slot];
+    v->active = true; v->flipX = flipX; v->additive = additive;
+    snprintf(v->prefix, sizeof v->prefix, "%s", prefix);
+    v->nframes = nframes; v->x = x; v->y = y; v->t = 0.0f; v->dur = dur; v->sc0 = sc0; v->sc1 = sc1;
+}
+
+static void update_vfx(float dt) {
+    for (int i = 0; i < MAX_VFX; i++) {
+        if (!g_vfx[i].active) continue;
+        g_vfx[i].t += dt;
+        if (g_vfx[i].t >= g_vfx[i].dur) g_vfx[i].active = false;
+    }
+}
+
+static void draw_vfx(float cx, float cy) {
+    for (int i = 0; i < MAX_VFX; i++) {
+        VfxInst *v = &g_vfx[i];
+        if (!v->active) continue;
+        float u = v->t / v->dur;
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        int fi = (int)(u * v->nframes);
+        if (fi >= v->nframes) fi = v->nframes - 1;
+        char nm[28];
+        if (v->nframes == 1) snprintf(nm, sizeof nm, "%s", v->prefix);
+        else snprintf(nm, sizeof nm, "%s%d", v->prefix, fi);
+        float sc = v->sc0 + (v->sc1 - v->sc0) * u;
+        float sx = (v->x - cx) * PPU + TOP_W / 2.0f;
+        float sy = (cy - v->y) * PPU + TOP_H / 2.0f;
+        if (sx < -120 || sx > TOP_W + 120 || sy < -120 || sy > TOP_H + 120) continue;
+        u8 al = (u8)((u < 0.72f ? 1.0f : (1.0f - (u - 0.72f) / 0.28f)) * 255.0f);
+        if (v->additive) set_additive(true);
+        vfx_draw(nm, sx, sy, sc, 0.62f, v->flipX, al);
+        if (v->additive) set_additive(false);
+    }
+}
+
 static void draw_room_backdrop(float cx) {
     // Deep subtle backdrop derived from official SceneManager defaultColor (no muddy wash!)
     u8 tr = (u8)(R.dc[0] * 42.0f), tg = (u8)(R.dc[1] * 64.0f), tb = (u8)(R.dc[2] * 56.0f);
@@ -2251,7 +2334,7 @@ static void save_bench_store(const char *room, float bx, float by) {
         for (int ci = 0; ci < g_nCollectedLog; ci++) {
             fprintf(f, "%s %s %d %d\n", g_collectedLog[ci].room, g_collectedLog[ci].kind, g_collectedLog[ci].rx, g_collectedLog[ci].ry);
         }
-        fprintf(f, "STORY %u\n", g_storyFlags);
+        fprintf(f, "STORY %u\n", (unsigned)g_storyFlags);
         fclose(f);
         g_hasSave = true;
         g_saveIconT = 2.0f;
@@ -2504,6 +2587,7 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
 #endif
     burst_parts(e->x, e->y, 10, 8.5f, 0.28f, 2.6f, 12.0f, 245, 255, 235);
     burst_parts(e->x, e->y, 6,  5.5f, 0.35f, 3.0f, 16.0f, 130, 215, 110);
+    vfx_spawn("hitb_", 4, e->x, e->y + 0.8f, 0.26f, 0.65f, 1.15f, P.facing < 0, true);
     if (e->kind != EK_BOSS) {
         e->kbVx = kbX;
         e->kbVy = kbY;
@@ -2515,6 +2599,7 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
                 e->bossPhase = 2;
                 e->stunsTriggered++;
                 e->state = 5; e->timer = 0.90f; e->vx = 0; e->vy = 0;
+                vfx_spawn("stun_", 4, e->x, e->y + 1.0f, 0.48f, 0.8f, 1.4f, false, true);
 #ifdef __HOST__
                 HMET.bossStuns++;
                 if (HMET.bossPhaseMax < 2) HMET.bossPhaseMax = 2;
@@ -2523,6 +2608,7 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
                 e->bossPhase = 3;
                 e->stunsTriggered++;
                 e->state = 5; e->timer = 0.90f; e->vx = 0; e->vy = 0;
+                vfx_spawn("stun_", 4, e->x, e->y + 1.0f, 0.48f, 0.8f, 1.4f, false, true);
 #ifdef __HOST__
                 HMET.bossStuns++;
                 if (HMET.bossPhaseMax < 3) HMET.bossPhaseMax = 3;
@@ -2540,7 +2626,12 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
             e->life = ES_BOSS_DYING;
             e->timer = 0.45f; e->animT = 0;
             burst_parts(e->x, e->y, 24, 11.0f, 0.55f, 3.5f, 14.0f, 255, 245, 220);
+            vfx_spawn("pblast_", 4, e->x, e->y + 1.2f, 0.65f, 0.8f, 2.2f, false, true);
             ss_audio_sfx("boss_die");
+            if (!strcmp(R.id, "cradle_03") && !(g_storyFlags & STORY_ENDING_A)) {
+                g_storyFlags |= STORY_ENDING_A;
+                start_cutscene("ending_a", false, "bonetown");
+            }
 #ifdef __HOST__
             HMET.bossDefeated++;
 #endif
@@ -3123,6 +3214,7 @@ static void update_enemies(float dt) {
                     g_bossFocusX = e->x; g_bossFocusY = e->y;
                     P.vx = 0; P.facing = (e->x >= P.x) ? 1 : -1;
                     burst_parts(e->x, e->y, 24, 14.0f, 0.55f, 3.2f, 0.0f, 245, 255, 235);
+                    vfx_spawn("roar_", 4, e->x, e->y + 1.2f, 0.58f, 0.75f, 1.90f, false, true);
 #ifdef __HOST__
                     HMET.bossRoars++;
                     if (HMET.bossPhaseMax < 1) HMET.bossPhaseMax = 1;
@@ -3138,6 +3230,8 @@ static void update_enemies(float dt) {
                     g_shakeT = 0.12f;
                     if (((int)(e->timer * 30.0f) & 3) == 0)
                         burst_parts(e->x, e->y, 6, 12.0f, 0.35f, 2.8f, 0.0f, 235, 250, 220);
+                    if (((int)(e->timer * 10.0f) & 3) == 0)
+                        vfx_spawn("roar_", 4, e->x, e->y + 1.2f, 0.42f, 0.65f, 1.65f, false, true);
                 }
                 if (e->timer <= 0) { e->state = 0; e->timer = 0.90f / phMul; }
             } else if (e->state == 5) { // Stunned on arena floor
@@ -3468,6 +3562,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             P.bindCd = 1.20f; // Post-Bind cooldown so healing cannot be spammed!
             play_anim("BindBurst Ground", true);
             burst_parts(P.x, P.y + 1.0f, 18, 7.5f, 0.38f, 3.0f, -2.0f, 255, 254, 248);
+            vfx_spawn("pblast_", 4, P.x, P.y + 1.0f, 0.45f, 0.50f, 1.35f, false, true);
             ss_audio_sfx("bind");
 #ifdef __HOST__
             HMET.binds++;
@@ -3498,6 +3593,8 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         P.vx = P.facing * SS_DASH_SPEED;
         P.vy = 0;
         play_anim("Dash", true);
+        vfx_spawn("dash_", 3, P.x, P.y + 0.9f, 0.24f, 0.72f, 1.12f, P.facing < 0, true);
+        vfx_spawn("dust_puff", 1, P.x, P.y + 0.2f, 0.30f, 0.55f, 1.05f, false, false);
         ss_audio_sfx("dash");
 #ifdef __HOST__
         HMET.dashes++;
@@ -3514,6 +3611,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         if (upHeld && P.hasSuperJump && P.onGround) {
             P.vy = 28.0f; P.onGround = false; P.jumping = false;
             play_anim("Airborne", true);
+            vfx_spawn("wings_", 4, P.x, P.y + 0.6f, 0.38f, 0.90f, 1.45f, false, true);
             ss_audio_sfx("jump");
             burst_parts(P.x, P.y + 0.2f, 16, 7.0f, 0.40f, 2.8f, 4.0f, 255, 250, 240);
 #ifdef __HOST__
@@ -3531,6 +3629,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             P.swingId++;
             P.vx = P.facing * 30.0f; P.vy = 0.0f;
             play_anim("Dash", true);
+            vfx_spawn("flash_", 3, P.x + P.facing * 1.2f, P.y + 1.0f, 0.24f, 0.80f, 1.25f, P.facing < 0, true);
             ss_audio_sfx("dash");
 #ifdef __HOST__
             HMET.harpoonDashes++;
@@ -3714,6 +3813,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                 P.jumping = true; P.jumpSteps = 0; P.jumpQueue = 0;
                 P.vy = P.effJump * 0.90f; P.airJumps--;
                 if (spr_anim(&S_HORNET, "Double Jump") >= 0) play_anim("Double Jump", true);
+                vfx_spawn("wings_", 4, P.x, P.y + 0.8f, 0.34f, 0.78f, 1.22f, P.facing < 0, true);
                 ss_audio_sfx("jump");
 #ifdef __HOST__
                 HMET.jumps++;
@@ -3999,6 +4099,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                 if (P.fallTime >= SS_BIG_FALL_TIME) {
                     P.hardLanding = true; P.landT = SS_HARD_LAND_TIME;
                     play_anim("HardLand", true);
+                    vfx_spawn("dust_puff", 1, P.x, P.y + 0.15f, 0.34f, 0.75f, 1.35f, false, false);
                 } else if (P.vy < -16.0f) {
                     P.landT = 0.14f; play_anim("Land", true);
                 }
@@ -4012,10 +4113,13 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
     }
 
     // Real Surface Water swimming buoyancy (submerged waist-deep with ripples & authentic Surface Swim anim!)
+    bool wasInWater = P.inWater;
     P.inWater = false;
     for (int i = 0; i < R.nwaters; i++) {
         WaterBox *wb = &R.waters[i];
         if (P.x >= wb->x0 && P.x <= wb->x1 && P.y >= wb->y0 - 0.5f && P.y <= wb->y1 - 0.15f) {
+            P.inWater = true;
+            if (!wasInWater) vfx_spawn("water_splash", 1, P.x, wb->y1 + 0.15f, 0.36f, 0.65f, 1.20f, false, false);
             P.inWater = true;
             if (P.vy <= 0.5f) {
                 float targetY = wb->y1 - 0.85f + sinf(g_uiClock * 4.5f) * 0.04f;
@@ -4993,6 +5097,19 @@ static void draw_top(void) {
         }
     }
     draw_parts(cx, cy);
+    draw_vfx(cx, cy);
+    // Boss arena vertical battle gate bars (official Bone_Ant_Battle_Gate sprite from sharedeffects!)
+    if (g_arenaLocked) {
+        for (int s = 0; s < 2; s++) {
+            float gx = (s == 0 ? g_arenaMinX : g_arenaMaxX);
+            float sx = (gx - cx) * PPU + TOP_W / 2.0f;
+            if (sx < -40 || sx > TOP_W + 40) continue;
+            for (int r = 0; r < 6; r++) {
+                float sy = (cy - (g_arenaFloorY + 1.0f + r * 2.35f)) * PPU + TOP_H / 2.0f;
+                vfx_draw("gate_bar", sx, sy, 0.62f, 0.64f, s == 1, 250);
+            }
+        }
+    }
     draw_room_filter();
 
     // Draw falling/planted Needle during tut_01 Tutorial Intro Cutscene
@@ -5348,7 +5465,7 @@ static void draw_top(void) {
                                  isCur ? C2D_Color32(255, 252, 244, 255) : C2D_Color32(228, 220, 214, 225));
             }
             ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 206.0f, 1.80f, 0.84f);
-            char mInfo[112];
+            char mInfo[224];
             snprintf(mInfo, sizeof mInfo, "%s · %s  |  %s: %s  |  %s: %d",
                      g_areaTitle[0] ? g_areaTitle : R.id, R.id,
                      (g_lang == LANG_ZH) ? "长椅" : "Bench", g_benchRoom,
@@ -5518,11 +5635,18 @@ static void draw_top(void) {
         C2D_DrawRectSolid(60, 44, 0.92f, TOP_W - 120, 118, C2D_Color32(10, 8, 16, (u8)(a * 210.0f)));
         extra_draw("spool_fleur", TOP_W / 2.0f, 60.0f, 0.72f, 0.93f);
         if (g_upgPopKind == 1) {
-            int f = ((int)(g_uiClock * 6.0f)) % 3;
-            char sn[16]; snprintf(sn, sizeof sn, "spool_upg_%d", f);
-            extra_draw(sn, TOP_W / 2.0f, 102.0f, 0.82f, 0.94f);
+            int f = ((int)(g_uiClock * 7.0f)) % 4;
+            char sn[20]; snprintf(sn, sizeof sn, "spool_upg_%d", f);
+            if (spr_named(&S_VFX, sn) >= 0) vfx_draw(sn, TOP_W / 2.0f, 102.0f, 0.92f, 0.94f, false, al);
+            else {
+                snprintf(sn, sizeof sn, "spool_upg_%d", ((int)(g_uiClock * 6.0f)) % 3);
+                extra_draw(sn, TOP_W / 2.0f, 102.0f, 0.82f, 0.94f);
+            }
         } else if (g_upgPopKind == 2) {
-            extra_draw("mask_upg", TOP_W / 2.0f, 102.0f, 0.85f, 0.94f);
+            int f = ((int)(g_uiClock * 7.0f)) % 4;
+            char mn[20]; snprintf(mn, sizeof mn, "hp_fuse_%d", f);
+            if (spr_named(&S_VFX, mn) >= 0) vfx_draw(mn, TOP_W / 2.0f, 102.0f, 0.95f, 0.94f, false, al);
+            else extra_draw("mask_upg", TOP_W / 2.0f, 102.0f, 0.85f, 0.94f);
         } else if (g_upgPopKind == 3) {
             extra_draw("prompt_skill", TOP_W / 2.0f, 102.0f, 0.95f, 0.94f);
         } else {
@@ -5543,7 +5667,7 @@ static void draw_top(void) {
         zh_draw_centered(g_actCardSub, TOP_W / 2.0f, 132.0f, 0.50f, C2D_Color32(220, 212, 198, al));
     }
 
-    // Playable Weakness Vignette & Faint Collapse Fade
+    // Playable Weakness Vignette, Black Thread / Silk Snap VFX & Faint Collapse Fade
     if (g_weakT > 0.0f) {
         float pulse = 0.55f + 0.45f * sinf(g_uiClock * 5.0f);
         u8 va = (u8)(68.0f + 56.0f * pulse);
@@ -5551,6 +5675,24 @@ static void draw_top(void) {
         C2D_DrawRectSolid(0, TOP_H - 28, 0.78f, TOP_W, 28, C2D_Color32(18, 8, 22, va));
         C2D_DrawRectSolid(0, 24, 0.78f, 20, TOP_H - 52, C2D_Color32(18, 8, 22, (u8)(va * 0.7f)));
         C2D_DrawRectSolid(TOP_W - 20, 24, 0.78f, 20, TOP_H - 52, C2D_Color32(18, 8, 22, (u8)(va * 0.7f)));
+        set_additive(true);
+        vfx_draw("weak_flash", TOP_W / 2.0f, TOP_H / 2.0f, 2.2f + 0.35f * pulse, 0.79f, false, (u8)(40.0f + 55.0f * pulse));
+        int sf = ((int)(g_uiClock * 9.0f)) % 4;
+        char sn[16]; snprintf(sn, sizeof sn, "snap_%d", sf);
+        vfx_draw(sn, TOP_W * 0.25f, TOP_H * 0.42f, 0.85f, 0.79f, false, (u8)(95.0f + 70.0f * pulse));
+        vfx_draw(sn, TOP_W * 0.75f, TOP_H * 0.56f, 0.85f, 0.79f, true,  (u8)(95.0f + 70.0f * pulse));
+        set_additive(false);
+        if (g_weakMode == 2) {
+            for (int k = 0; k < 3; k++) {
+                float tx = 64.0f + k * 136.0f + sinf(g_uiClock * 2.2f + k * 1.9f) * 6.0f;
+                int bfi = spr_named(&S_VFX, "black_thread");
+                if (bfi >= 0) {
+                    const Frame *bf = &S_VFX.frames[bfi];
+                    C2D_ImageTint bt; C2D_PlainImageTint(&bt, C2D_Color32(18, 10, 22, 175), 0.72f);
+                    C2D_DrawImageAt(bf->img, floorf(tx - 6.0f), 0.0f, 0.79f, &bt, 0.45f, 2.5f);
+                }
+            }
+        }
         if (g_weakMode == 2 && !D.open && !g_pauseOpen && !g_menuOpen) {
             const char *wk = (g_lang == LANG_ZH) ? "大黄蜂感到虚弱……继续向前行走"
                            : (g_lang == LANG_ES ? "Hornet se siente débil... sigue avanzando"
@@ -5985,6 +6127,7 @@ int main(void) {
     spr_load(&S_ENEMY, "romfs:/gfx/enemies.spr");
     spr_load(&S_ENEMY_WORLD, "romfs:/gfx/enemies_world.spr");
     spr_load(&S_FX, "romfs:/gfx/ss_fx.spr");
+    spr_load(&S_VFX, "romfs:/gfx/ss_vfx.spr");
     spr_load(&S_PROPS, "romfs:/gfx/ss_props.spr");
     spr_load(&S_TITLE, "romfs:/gfx/ss_title.spr");
     spr_load(&S_HUDSILK, "romfs:/gfx/ss_hud_silk.spr");
@@ -6463,6 +6606,7 @@ int main(void) {
                         burst_parts(P.x + 1.4f, P.y + 0.4f, 10, 5.5f, 0.35f, 2.4f, 10.0f, 235, 245, 230);
                     }
                     update_parts(dt);
+                    update_vfx(dt);
                     if (g_wakeT >= 2.85f || (g_wakeT > 0.6f && (down & (KEY_A | KEY_B)))) {
                         g_wakeT = 0.0f; g_fadeT = 0.0f;
                         /* Match real Silksong tut_01 Bind Ready: injured (Idle Hurt) + full spool so player can Bind immediately! */
@@ -6505,12 +6649,15 @@ int main(void) {
                             g_shopMsgT = 3.2f;
                         } else if (!strcmp(R.id, "bonetown") && !(g_storyFlags & STORY_BONETOWN_WEAK) && P.x < 75.0f) {
                             g_weakMode = 2; g_weakT = 18.0f; g_weakShakeCd = 0.1f; g_shakeT = 0.50f;
-                        } else if (!strcmp(R.id, "belltown") && !(g_storyFlags & STORY_BELLTOWN_HAUNT) && P.x >= 24.0f && P.x <= 56.0f) {
+                        } else if (!strcmp(R.id, "belltown") && !(g_storyFlags & STORY_BELLTOWN_HAUNT)) {
                             g_storyFlags |= STORY_BELLTOWN_HAUNT;
-                            g_shakeT = 0.50f;
-                            const char *hn = (g_lang == LANG_ZH) ? "钟隐士" : (g_lang == LANG_ES ? "Ermitaño" : "Bell Hermit");
-                            g_dlgHasShop = false;
-                            dialogue_open(hn, "Belltown", "BELLHERMIT_ENSLAVED_1");
+                            start_cutscene("bellhart_intro", false, "belltown");
+                        } else if ((!strcmp(R.id, "dock_01") || !strcmp(R.id, "bone_east_12")) && !(g_storyFlags & STORY_LACE_INTRO)) {
+                            g_storyFlags |= STORY_LACE_INTRO;
+                            start_cutscene("lace_battle", false, R.id);
+                        } else if (!strcmp(R.id, "abyss_01") && !(g_storyFlags & STORY_ACT3_INTRO)) {
+                            g_storyFlags |= STORY_ACT3_INTRO;
+                            start_cutscene("act_03_intro", false, "abyss_01");
                         } else if (!strcmp(R.id, "song_01") && !(g_storyFlags & STORY_CITADEL_ARRIVE)) {
                             g_storyFlags |= STORY_CITADEL_ARRIVE;
                             start_act_card(2, "song_01");
@@ -6692,6 +6839,7 @@ int main(void) {
                         if ((down & kBind) && P.hasBind && !P.dying && P.bindT <= 0 && P.bindCd <= 0 && P.silk >= PD_INIT_BIND_SILK_COST && P.hp < P.maxHp) {
                             P.bindT = 0.95f; P.vx = 0; P.vy = 0;
                             play_anim("BindCharge Ground", true);
+                            vfx_spawn("focus_ring", 1, P.x, P.y + 1.0f, 0.58f, 0.45f, 1.35f, false, true);
                             ss_audio_sfx("bind");
                         }
                         float move = 0;
@@ -6750,6 +6898,7 @@ int main(void) {
                         update_enemies(dt);
                         update_drops(dt);
                         update_parts(dt);
+                        update_vfx(dt);
                         player_update_anim(dt, (held & KEY_DUP) != 0, (held & KEY_DDOWN) != 0);
                         if (g_weakT > 0.0f && P.onGround && fabsf(P.vx) < 0.4f) {
                             play_anim("Idle Hurt", false);
