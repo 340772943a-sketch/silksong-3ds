@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Extract authentic Hollow Knight: Silksong NPC idle sprites into:
+"""Extract authentic Hollow Knight: Silksong NPC sprites (16 NPCs) with idle, talk,
+and walk frames into:
   - <work>/romfs/gfx/ss_npcs.spr
   - <work>/romfs_hd/gfx/ss_npcs.spr
-Each NPC[0..10] gets 2 idle frames (npc_{i}_0, npc_{i}_1) with bottom-center anchor
-(ox = -w//2, oy = -h) so sprites stand cleanly on the floor.
+Naming convention:
+  - npc_{i}_i0 .. npc_{i}_i3  (idle frames, 4)
+  - npc_{i}_t0 .. npc_{i}_t1  (talk/sing frames, 2)
+  - npc_{i}_w0 .. npc_{i}_w1  (walk/patrol frames, 2, for patrolling NPCs)
+All sprites are bottom-center anchored (ox = -w//2, oy = -h).
 Uses SS_GAME_DIR and SS_WORK_DIR environment variables.
 """
 import os
@@ -27,20 +31,36 @@ GAME_DIR = os.environ.get("SS_GAME_DIR", "")
 WORK = os.environ.get("SS_WORK_DIR", os.path.join(os.getcwd(), "ss3ds_work"))
 AA_DIR = os.path.join(GAME_DIR, "Hollow Knight Silksong_Data", "StreamingAssets", "aa", "StandaloneWindows64")
 
-# Order matches NPCS[0..10] in source/main.c!
+# (idx, bundle, collection, idle_prefs, talk_prefs, walk_prefs_or_None, target_h, flip_default_to_right)
 NPC_SPECS = [
-    (0,  "tk2dcollections_assets_areabone.bundle",      "Fixer Pilgrim Cln",      ("Fixer_Pilgrim_talk_idle", "Fixer_Pilgrim"), 48),
-    (1,  "tk2dcollections_assets_areasong.bundle",      "Sherma Caretaker Cln",   ("idle", ""),                                     46),
-    (2,  "tk2dcollections_assets_areabone.bundle",      "Bonetown Resident Cln",  ("WP_look_idle", "WP_"),                          44),
-    (3,  "tk2dcollections_assets_areamoss.bundle",      "Moss Creep Cln",         ("Creep_idle", "Creep_"),                         38),
-    (4,  "tk2dcollections_assets_areabell.bundle",      "Belltown Shop Cln",      ("belltown_shop_standard", "belltown_shop"),      48),
-    (5,  "tk2dcollections_assets_areabell.bundle",      "Bell Hermit Cln",        ("bell_hermit", ""),                              46),
-    (6,  "tk2dcollections_assets_areadocks.bundle",     "Forge Daughter Cln",     ("idle_look_right_loop", "idle"),                 50),
-    (7,  "tk2dcollections_assets_areasong.bundle",      "Song Administrator Cln", ("antic", ""),                                    50),
-    (8,  "tk2dcollections_assets_arealibrary.bundle",   "Librarian Cln",          ("L_idle", ""),                                   50),
-    (9,  "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Boatbug Cln",        ("BB_boat_idle", "BB_"),                          48),
-    (10, "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Pirate Boss Cln",    ("PB_idle", ""),                                  52),
+    (0,  "tk2dcollections_assets_areabone.bundle",      "Fixer Pilgrim Cln",      ("Fixer_idle_stand_right", "Fixer_Pilgrim_talk_idle"), ("Fixer_Pilgrim_talk_idle", "Fixer_idle_sing"), None, 46, False),
+    (1,  "tk2dcollections_assets_areasong.bundle",      "Sherma Caretaker Cln",   ("idle", "antic"),                                       ("sing", "caretaker_sherma_listen"),            ("idle", "turn"), 44, False),
+    (2,  "tk2dcollections_assets_areabone.bundle",      "Bonetown Resident Cln",  ("WP_look_right", "WP_look_idle"),                       ("WP_talk_right", "WP_sing"),                   ("WP_look_idle", "WP_look_right"), 44, False),
+    (3,  "tk2dcollections_assets_areamoss.bundle",      "Moss Creep Cln",         ("Creep_idle", "Creep_"),                                ("Creep_talk", "Creep_shake_sing"),             None, 38, False),
+    (4,  "tk2dcollections_assets_areabell.bundle",      "Belltown Shop Cln",      ("belltown_shop_standard", "belltown_shop"),             ("belltown_shop_sing", "belltown_shop_standard"), None, 46, False),
+    (5,  "tk2dcollections_assets_areabell.bundle",      "Bell Hermit Cln",        ("Bell_Hermit_Sing", "BH_shake", "bell_hermit"),         ("Bell_Hermit_Sing", "BH_shake"),               None, 46, False),
+    (6,  "tk2dcollections_assets_areadocks.bundle",     "Forge Daughter Cln",     ("idle_look_right_loop", "antic"),                       ("talk_idle", "sing"),                          None, 48, False),
+    (7,  "tk2dcollections_assets_areasong.bundle",      "Song Administrator Cln", ("rest", "antic"),                                       ("antic", "rest"),                              None, 48, True),
+    (8,  "tk2dcollections_assets_arealibrary.bundle",   "Librarian Cln",          ("L_idle", "t1_idle"),                                   ("sing", "L_idle"),                             ("t1_move", "L_idle"), 48, True),
+    (9,  "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Boatbug Cln",        ("BB_boat_idle", "BB_into_boat_idle"),                   ("BB_left_talk", "BB_boat_sing"),               None, 46, True),
+    (10, "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Pirate Boss Cln",    ("PB_idle", "BPB_"),                                     ("BPB_back_turn_talk", "PB_idle"),              ("PB_walk", "PB_run", "PB_idle"), 50, False),
+    (11, "tk2dcollections_assets_mapper.bundle",        "Mapper Cln",             ("Mapper_Stand_look_idle_loop_right", "Mapper_stand_look"), ("Mapper_talk", "Mapper_sing"),              None, 52, False),
+    (12, "tk2dcollections_assets_mapper.bundle",        "Mapper Sit Cln",         ("mapper_sit", "mapper_sit_left_look"),                  ("mapper_sit_sing", "sit_sing"),                None, 46, False),
+    (13, "tk2dcollections_assets_areabell.bundle",      "Relic Dealer Cln",       ("observe", "rest_tail"),                                ("listen_talk", "sing"),                        ("rest_rummage", "observe"), 46, True),
+    (14, "tk2dcollections_assets_areabell.bundle",      "Pin Pilgrim Cln",        ("pin_pilgrim", ""),                                     ("pin_pilgrim", ""),                            None, 44, False),
+    (15, "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Shopkeeper Cln",     ("BS_sing", "BS_shake_tentacles", "BS_antic_shake"),     ("BS_sing_tentacles", "BS_sing"),               None, 48, False),
 ]
+
+
+def pick_even(items: list, count: int) -> list:
+    if not items:
+        return []
+    if len(items) == 1:
+        return [items[0]] * count
+    if len(items) <= count:
+        return [items[min(i, len(items) - 1)] for i in range(count)]
+    idxs = [int(round(i * (len(items) - 1) / (count - 1))) for i in range(count)]
+    return [items[i] for i in idxs]
 
 
 def crop_tk2d(sdef, atl: Image.Image):
@@ -91,7 +111,7 @@ def crop_tk2d(sdef, atl: Image.Image):
     return crop
 
 
-def fit_height(im: Image.Image, target_h: int) -> Image.Image:
+def fit_height(im: Image.Image, target_h: int, flip_x: bool) -> Image.Image:
     im = im.convert("RGBA")
     bbox = im.getbbox()
     if bbox:
@@ -106,7 +126,18 @@ def fit_height(im: Image.Image, target_h: int) -> Image.Image:
         sc = 64.0 / float(w)
         nw = 64
         nh = max(1, int(round(h * sc)))
-    return im.resize((nw, nh), Image.LANCZOS)
+    im = im.resize((nw, nh), Image.LANCZOS)
+    if flip_x:
+        im = im.transpose(Image.FLIP_LEFT_RIGHT)
+    return im
+
+
+def pick_frames(by_name: dict, prefs: tuple, count: int) -> list:
+    for pref in prefs:
+        hits = sorted(k for k in by_name if not pref or k.startswith(pref))
+        if hits:
+            return pick_even(hits, count)
+    return pick_even(sorted(by_name.keys()), count)
 
 
 def main():
@@ -115,8 +146,9 @@ def main():
 
     bundle_cache = {}
     items = []
+    sheet_previews = []
 
-    for idx, bname, col_name, prefs, target_h in NPC_SPECS:
+    for idx, bname, col_name, idle_p, talk_p, walk_p, target_h, flip_x in NPC_SPECS:
         if bname not in bundle_cache:
             env = UnityPy.load(os.path.join(AA_DIR, bname))
             tex_pids, mat_to_tex, cols = {}, {}, {}
@@ -145,49 +177,55 @@ def main():
             continue
 
         mats = col.get("materials", [])
-        sdefs = col.get("spriteDefinitions", [])
         by_name = {}
-        for sd in sdefs:
+        for sd in col.get("spriteDefinitions", []):
             sn = sd.get("name", "").strip()
             if sn:
                 by_name[sn] = sd
 
-        cands = []
-        for pref in prefs:
-            hits = sorted(k for k in by_name if not pref or k.startswith(pref))
-            if hits:
-                cands = hits
-                break
-        if len(cands) >= 4:
-            chosen = [cands[0], cands[min(len(cands) - 1, len(cands) // 2)]]
-        elif len(cands) >= 2:
-            chosen = [cands[0], cands[1]]
-        elif cands:
-            chosen = [cands[0], cands[0]]
-        else:
-            print(f"  MISS frames for NPC {idx} ({col_name})")
-            continue
-
-        for fi, sn in enumerate(chosen):
+        def render_one(sn: str):
             sd = by_name[sn]
             mid = sd.get("materialId", 0)
             if mid >= len(mats):
-                continue
+                return None
             tpid = mat_to_tex.get(mats[mid].get("m_PathID", 0), 0)
             if tpid not in tex_pids:
-                continue
+                return None
             if tpid not in atl_cache:
                 atl_cache[tpid] = tex_pids[tpid].read().image.convert("RGBA")
             im = crop_tk2d(sd, atl_cache[tpid])
             if im is None:
-                continue
-            im = fit_height(im, target_h)
-            items.append((f"npc_{idx}_{fi}", im))
-        print(f"  OK npc_{idx} ({col_name}): {chosen}")
+                return None
+            return fit_height(im, target_h, flip_x)
+
+        idle_names = pick_frames(by_name, idle_p, 4)
+        talk_names = pick_frames(by_name, talk_p, 2)
+        walk_names = pick_frames(by_name, walk_p, 2) if walk_p else []
+
+        first_im = None
+        for fi, sn in enumerate(idle_names):
+            im = render_one(sn)
+            if im is not None:
+                items.append((f"npc_{idx}_i{fi}", im))
+                if first_im is None:
+                    first_im = im
+        for fi, sn in enumerate(talk_names):
+            im = render_one(sn)
+            if im is not None:
+                items.append((f"npc_{idx}_t{fi}", im))
+        for fi, sn in enumerate(walk_names):
+            im = render_one(sn)
+            if im is not None:
+                items.append((f"npc_{idx}_w{fi}", im))
+
+        if first_im is not None:
+            sheet_previews.append((idx, col_name, first_im))
+        print(f"  OK npc_{idx:2d} ({col_name:22s}): idle={len(idle_names)} talk={len(talk_names)} walk={len(walk_names)}")
 
     if not items:
         raise SystemExit("No NPC sprites extracted!")
 
+    # Pack into 512x512 RGBA4 pages (2 pages max for 16 NPCs w/ actions)
     pages, place = texpack.pack([im for _, im in items], maxsize=512)
     sd_out = os.path.join(WORK, "romfs", "gfx", "ss_npcs.spr")
     hd_out = os.path.join(WORK, "romfs_hd", "gfx", "ss_npcs.spr")
@@ -211,6 +249,15 @@ def main():
 
     shutil.copy2(sd_out, hd_out)
     print(f"Wrote {sd_out}: {len(pages)} pages {[p.size for p in pages]}, {len(items)} sprites, {os.path.getsize(sd_out)//1024} KB")
+
+    if os.environ.get("SS_NPC_SHEET"):
+        cw, ch = 80, 72
+        sheet = Image.new("RGBA", (cw * 4, ch * 4), (24, 22, 30, 255))
+        for k, (idx, cn, im) in enumerate(sheet_previews[:16]):
+            gx, gy = (k % 4) * cw, (k // 4) * ch
+            sheet.alpha_composite(im, (gx + (cw - im.width) // 2, gy + ch - im.height - 6))
+        sheet.save(os.environ["SS_NPC_SHEET"])
+        print(f"Saved preview sheet: {os.environ['SS_NPC_SHEET']}")
 
 
 if __name__ == "__main__":

@@ -1699,6 +1699,8 @@ static bool find_open_air(int *ix, int *iy) {
     return false;
 }
 
+static void npcs_reset(void);
+
 static void spawn_enemies_for_room(const char *id) {
     g_nEnemies = 0;
     memset(g_enemies, 0, sizeof g_enemies);
@@ -1706,6 +1708,7 @@ static void spawn_enemies_for_room(const char *id) {
     memset(g_waves, 0, sizeof g_waves);
     memset(g_flyFleas, 0, sizeof g_flyFleas);
     g_pickupIdx = -1; g_pickupPhase = 0; g_pickupT = 0.0f;
+    npcs_reset();
     memset(g_parts, 0, sizeof g_parts);
     memset(g_proj, 0, sizeof g_proj);
 
@@ -2200,38 +2203,64 @@ typedef struct {
     const char *nameZh, *nameEn, *nameEs;
     const char *sheet, *key;
     bool isShop;
+    float patrolR;
 } NpcDef;
 
 static const NpcDef NPCS[] = {
-    { "bonetown",    126.0f,  6.5f, "佩布商店 (修补匠)", "Pebb (Shop)",    "Pebb (Tienda)",   "Bonebottom", "BB_FIXER_ACT3_MEET",         true  },
-    { "bonetown",    138.0f,  6.5f, "看守者",            "Caretaker",      "Cuidador",        "Bonebottom", "BB_CARETAKER_BASEMENT_REPEAT",false },
-    { "bonetown",    112.0f,  6.5f, "朝圣者",            "Pilgrim",        "Peregrino",       "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",   false },
-    { "mosstown_01", 104.0f,  3.1f, "苔藓德鲁伊 (商店)", "Moss Druid Shop","Druida (Tienda)", "Bonebottom", "MOSSCREEP_MEET_ALT",          true  },
-    { "belltown",     54.0f,  7.0f, "钟心镇商店",        "Belltown Shop",  "Tienda Campana",  "Belltown",   "COURIER_SHOP_REPEAT_ACT3",    true  },
-    { "belltown",     42.0f,  7.0f, "钟隐士",            "Bell Hermit",    "Ermitaño",        "Belltown",   "BELLHERMIT_MEET",             false },
-    { "dock_01",      44.0f, 10.0f, "锻造之女 (商店)",   "Forge Daughter", "Hija de Forja",   "Bonebottom", "BB_FIXER_ACT3_MEET",          true  },
-    { "song_01",     119.0f, 36.1f, "圣堡石像",          "Citadel Statue", "Estatua",         "City",       "COG_STATUE_ALL_TALK_B",       false },
-    { "library_01",   47.0f,104.1f, "管理员",            "Librarian",      "Bibliotecario",   "City",       "LIBRARIAN_NO_RELICS_FULL",    false },
-    { "bay_01",      174.0f, 33.1f, "船虫",              "Boatbug",        "Bichobarco",      "Bay",        "BOATBUG_RETURN_DECLINE",      false },
-    { "bay_02",      143.0f, 64.1f, "海盗首领",          "Pirate Boss",    "Jefe Pirata",     "Bay",        "PIRATE_BOSS_FINAL_OUTRO",     false },
+    { "bonetown",    126.0f,  6.5f, "佩布 (修补匠)",   "Pebb (Shop)",       "Pebb (Tienda)",    "Bonebottom", "BB_FIXER_ACT3_MEET",          true,  0.0f },
+    { "bonetown",    138.0f,  6.5f, "看守者",          "Caretaker",         "Cuidador",         "Bonebottom", "BB_CARETAKER_BASEMENT_REPEAT",false, 3.5f },
+    { "bonetown",    112.0f,  6.5f, "朝圣者",          "Pilgrim",           "Peregrino",        "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",   false, 4.5f },
+    { "mosstown_01", 104.0f,  3.1f, "苔藓德鲁伊",      "Moss Druid (Shop)", "Druida (Tienda)",  "Bonebottom", "MOSSCREEP_MEET_ALT",          true,  0.0f },
+    { "belltown",     54.0f,  6.5f, "钟心镇商店",      "Belltown Shop",     "Tienda Campana",   "Belltown",   "COURIER_SHOP_REPEAT_ACT3",    true,  0.0f },
+    { "belltown",     42.0f,  6.5f, "钟隐士",          "Bell Hermit",       "Ermitaño",         "Belltown",   "BELLHERMIT_MEET",             false, 0.0f },
+    { "dock_01",      44.0f, 10.0f, "锻造之女",        "Forge Daughter",    "Hija de Forja",    "Bonebottom", "BB_FIXER_ACT3_MEET",          true,  0.0f },
+    { "song_01",     119.0f, 36.1f, "圣堡石像",        "Citadel Admin",     "Estatua",          "City",       "COG_STATUE_ALL_TALK_B",       false, 0.0f },
+    { "library_01",   47.0f,104.1f, "管理员",          "Librarian",         "Bibliotecario",    "City",       "LIBRARIAN_NO_RELICS_FULL",    false, 3.5f },
+    { "bay_01",      174.0f, 33.1f, "船虫",            "Boatbug",           "Bichobarco",       "Bay",        "BOATBUG_RETURN_DECLINE",      false, 0.0f },
+    { "bay_02",      143.0f, 64.1f, "海盗首领",        "Pirate Boss",       "Jefe Pirata",      "Bay",        "PIRATE_BOSS_FINAL_OUTRO",     false, 4.0f },
+    { "bone_01",      28.0f,  7.0f, "沙克拉 (制图师)", "Shakra (Maps)",     "Shakra (Mapas)",   "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",   true,  0.0f },
+    { "bonetown",     94.0f,  6.5f, "沙克拉 (休息)",   "Shakra (Camp)",     "Shakra (Descanso)","Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",   true,  0.0f },
+    { "belltown",     66.0f,  6.5f, "遗物学者",        "Relic Seeker",      "Buscador Reliquias","Belltown",  "BELLHERMIT_MEET",             false, 3.0f },
+    { "belltown",     32.0f,  6.5f, "钉匠",            "Pinmaster (Shop)",  "Maestro Agujas",   "Belltown",   "COURIER_SHOP_REPEAT_ACT3",    true,  0.0f },
+    { "bay_01",      160.0f, 33.1f, "海湾商人",        "Bay Shopkeeper",    "Mercader Bahía",   "Bay",        "BOATBUG_RETURN_DECLINE",      true,  0.0f },
 };
 #define NUM_NPCS ((int)(sizeof(NPCS)/sizeof(NPCS[0])))
 
 typedef struct {
-    const char *nameZh, *descZh, *icon;
+    float x, vx, waitT, animT;
+    int facing; /* 1=right, -1=left */
+} NpcState;
+static NpcState g_npcState[NUM_NPCS];
+static int g_activeNpcIdx = -1;
+
+static void npcs_reset(void) {
+    g_activeNpcIdx = -1;
+    for (int ni = 0; ni < NUM_NPCS; ni++) {
+        g_npcState[ni].x = NPCS[ni].x;
+        g_npcState[ni].vx = 0.0f;
+        g_npcState[ni].waitT = 1.0f + (float)(ni % 3) * 0.6f;
+        g_npcState[ni].animT = (float)ni * 0.35f;
+        g_npcState[ni].facing = (ni & 1) ? -1 : 1;
+    }
+}
+
+typedef struct {
+    const char *nameZh, *nameEn, *nameEs;
+    const char *descZh, *descEn, *descEs;
+    const char *icon;
     int cost;
-    int kind; /* 0=SpoolUpgrade(+1 silkMax), 1=MaskShard(+1 maxHp), 2=NeedleUpgrade(+4 dmg), 3=Tool0, 4=Tool1, 5=Tool5 */
+    int kind; /* 0=Spool, 1=Mask, 2=Needle, 3=Tool0, 4=Tool1, 5=Tool5, 6=AreaMap */
     int maxStock, bought;
 } ShopItem;
 
 static ShopItem SHOP_ITEMS[] = {
-    { "纺丝碎片", "丝线储备上限 +1 (最高18)", "inv_spell_core", 60, 0, 9, 0 },
-    { "面具碎片", "生命上限 +1 (最高10)",     "inv_mask",       80, 1, 5, 0 },
-    { "织针研磨", "织针基础伤害 +4",          "inv_needle",    100, 2, 3, 0 },
-    { "疾行之靴", "移速 +18% · 立即装备",     "tool_dash",      40, 3, 1, 0 },
-    { "漂浮披风", "滞空滑翔 · 立即装备",      "tool_cloak",     50, 4, 1, 0 },
-    { "罗盘针",   "下屏地图精准定位",         "tool_compass",   30, 5, 1, 0 },
-    { "区域地图", "当前区域手绘地图",         "tab_map",        40, 6, 1, 0 },
+    { "纺丝碎片", "Spool Shard",   "Frag. Carrete",  "丝线储备上限+1",  "Max Silk +1",       "Seda máx. +1",     "inv_spell_core", 60, 0, 9, 0 },
+    { "面具碎片", "Mask Shard",    "Frag. Máscara",  "生命上限+1",      "Max Health +1",     "Salud máx. +1",    "inv_mask",       80, 1, 5, 0 },
+    { "织针研磨", "Needle Oil",    "Aceite Aguja",   "织针伤害+4",      "Needle Dmg +4",     "Daño aguja +4",    "inv_needle",    100, 2, 3, 0 },
+    { "疾行之靴", "Swift Boots",   "Botas Veloz",    "移速+18%·装备",   "Speed +18%",        "Velocidad +18%",   "tool_dash",      40, 3, 1, 0 },
+    { "漂浮披风", "Drifter Cloak", "Capa Flotante",  "滞空滑翔·装备",   "Air Glide",         "Planeo aéreo",     "tool_cloak",     50, 4, 1, 0 },
+    { "罗盘针",   "Compass Pin",   "Brújula",        "地图实时定位",    "Map Position Pin",  "Posición en mapa", "tool_compass",   30, 5, 1, 0 },
+    { "区域地图", "Area Map",      "Mapa de Zona",   "当前区域地图",    "Current Region Map","Mapa actual",      "tab_map",        40, 6, 1, 0 },
 };
 #define NUM_SHOP_ITEMS ((int)(sizeof(SHOP_ITEMS)/sizeof(SHOP_ITEMS[0])))
 
@@ -2555,12 +2584,15 @@ static bool shop_buy(int idx) {
         return true;
     }
     if (it->bought >= it->maxStock) {
-        snprintf(g_shopMsg, sizeof g_shopMsg, "已售罄！");
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                 (g_lang == LANG_ZH) ? "已售罄！" : (g_lang == LANG_ES ? "¡Agotado!" : "Sold out!"));
         g_shopMsgT = 1.6f;
         return false;
     }
     if (P.rosaries < it->cost) {
-        snprintf(g_shopMsg, sizeof g_shopMsg, "念珠不足 (需要 %d)", it->cost);
+        snprintf(g_shopMsg, sizeof g_shopMsg,
+                 (g_lang == LANG_ZH) ? "念珠不足 (需要 %d)" : (g_lang == LANG_ES ? "Faltan rosarios (%d)" : "Need %d Rosaries"),
+                 it->cost);
         g_shopMsgT = 1.6f;
         return false;
     }
@@ -2574,23 +2606,28 @@ static bool shop_buy(int idx) {
         if (P.bonusMaxHp < 5) P.bonusMaxHp++;
         P.maxHp = PD_INIT_MAX_HEALTH + P.bonusMaxHp + (TOOLS[3].equipped ? 2 : 0);
         P.hp = P.maxHp;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "生命上限提升 → %d", P.maxHp);
+        snprintf(g_shopMsg, sizeof g_shopMsg,
+                 (g_lang == LANG_ZH) ? "生命上限提升 → %d" : (g_lang == LANG_ES ? "Salud máx. → %d" : "Max Health → %d"), P.maxHp);
         g_shopMsgT = 2.4f;
     } else if (it->kind == 2) {
         P.nailDamage += 4;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "织针强化！伤害 → %d", P.nailDamage);
+        snprintf(g_shopMsg, sizeof g_shopMsg,
+                 (g_lang == LANG_ZH) ? "织针强化！伤害 → %d" : (g_lang == LANG_ES ? "Aguja mejorada → %d" : "Needle upgraded → %d"), P.nailDamage);
         g_shopMsgT = 2.4f;
     } else if (it->kind == 3) {
         TOOLS[0].equipped = true;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "已购得并装备：疾行之靴");
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                 (g_lang == LANG_ZH) ? "已装备：疾行之靴" : (g_lang == LANG_ES ? "Equipado: Botas" : "Equipped: Swift Boots"));
         g_shopMsgT = 2.4f;
     } else if (it->kind == 4) {
         TOOLS[1].equipped = true;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "已购得并装备：漂浮披风");
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                 (g_lang == LANG_ZH) ? "已装备：漂浮披风" : (g_lang == LANG_ES ? "Equipado: Capa" : "Equipped: Drifter Cloak"));
         g_shopMsgT = 2.4f;
     } else if (it->kind == 5) {
         TOOLS[5].equipped = true;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "已购得并装备：罗盘针");
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                 (g_lang == LANG_ZH) ? "已装备：罗盘针" : (g_lang == LANG_ES ? "Equipado: Brújula" : "Equipped: Compass Pin"));
         g_shopMsgT = 2.4f;
     }
 #ifdef __HOST__
@@ -2607,7 +2644,58 @@ static const char *npc_voice_for_speaker(const char *speaker) {
     if (strstr(speaker, "苔藓") || strstr(speaker, "德鲁伊") || strstr(speaker, "Druid")) return "voice_druid";
     if (strstr(speaker, "钟心") || strstr(speaker, "Belltown") || strstr(speaker, "Campana")) return "voice_bell";
     if (strstr(speaker, "隐士") || strstr(speaker, "Hermit") || strstr(speaker, "Ermita")) return "voice_herm";
+    if (strstr(speaker, "沙克拉") || strstr(speaker, "Shakra")) return "voice_care";
+    if (strstr(speaker, "钉匠") || strstr(speaker, "Pinmaster") || strstr(speaker, "Agujas")) return "voice_pebb";
+    if (strstr(speaker, "遗物") || strstr(speaker, "Relic")) return "voice_herm";
+    if (strstr(speaker, "海湾") || strstr(speaker, "Bay Shop") || strstr(speaker, "Mercader")) return "voice_druid";
     return "voice_pilg";
+}
+
+static void update_npcs(float dt) {
+    for (int i = 0; i < NUM_NPCS; i++) {
+        if (strcmp(NPCS[i].room, R.id)) continue;
+        NpcState *st = &g_npcState[i];
+        st->animT += dt;
+        bool busy = (D.open || g_shopOpen) && (g_activeNpcIdx == i);
+        float dist = fabsf(P.x - st->x);
+        if (busy || (dist < 4.5f && fabsf(P.y - NPCS[i].y) < 3.5f)) {
+            st->vx = 0.0f;
+            if (dist > 0.25f) st->facing = (P.x >= st->x) ? 1 : -1;
+            continue;
+        }
+        if (NPCS[i].patrolR <= 0.1f) {
+            st->vx = 0.0f;
+            continue;
+        }
+        if (st->waitT > 0.0f) {
+            st->waitT -= dt;
+            st->vx = 0.0f;
+            if (st->waitT <= 0.0f) {
+                int dir = (st->x > NPCS[i].x + NPCS[i].patrolR * 0.5f) ? -1 :
+                          ((st->x < NPCS[i].x - NPCS[i].patrolR * 0.5f) ? 1 : -st->facing);
+                if (dir == 0) dir = 1;
+                st->vx = (float)dir * 1.8f;
+                st->facing = dir;
+            }
+        } else {
+            float nx = st->x + st->vx * dt;
+            float minX = NPCS[i].x - NPCS[i].patrolR;
+            float maxX = NPCS[i].x + NPCS[i].patrolR;
+            int ax = (int)floorf(nx + (st->vx > 0 ? 0.6f : -0.6f));
+            int ay = (int)floorf(NPCS[i].y);
+            bool wallAhead = room_solid(&R, ax, ay) || room_solid(&R, ax, ay + 1);
+            bool floorAhead = room_solid(&R, ax, ay - 1) || room_solid(&R, ax, ay - 2);
+            if (nx < minX || nx > maxX || wallAhead || !floorAhead) {
+                if (nx < minX) st->x = minX;
+                if (nx > maxX) st->x = maxX;
+                st->vx = 0.0f;
+                st->waitT = 2.2f;
+            } else {
+                st->x = nx;
+                st->facing = (st->vx >= 0) ? 1 : -1;
+            }
+        }
+    }
 }
 
 static void dialogue_open(const char *speaker, const char *sheet, const char *key) {
@@ -5277,18 +5365,24 @@ static void draw_top(void) {
             }
         }
     }
-    // Draw interactive NPCs & Merchants (authentic Silksong sprites + talk/shop prompt when nearby!)
+    // Draw interactive NPCs & Merchants (16 real Silksong NPCs with idle/talk/walk actions & facing!)
     for (int i = 0; i < NUM_NPCS; i++) {
         if (strcmp(NPCS[i].room, R.id)) continue;
-        float nx = (NPCS[i].x - cx) * PPU + TOP_W / 2.0f;
+        const NpcState *st = &g_npcState[i];
+        float nx = (st->x - cx) * PPU + TOP_W / 2.0f;
         float groundY = (cy - NPCS[i].y) * PPU + TOP_H / 2.0f;
         float ny = (cy - NPCS[i].y - 1.0f) * PPU + TOP_H / 2.0f;
-        int nfrm = ((int)(g_uiClock * 3.0f + i)) & 1;
-        char nkey[24]; snprintf(nkey, sizeof nkey, "npc_%d_%d", i, nfrm);
+        bool talking = (D.open || g_shopOpen) && (g_activeNpcIdx == i);
+        bool walking = !talking && fabsf(st->vx) > 0.1f;
+        char nkey[24];
+        if (talking)      snprintf(nkey, sizeof nkey, "npc_%d_t%d", i, ((int)(st->animT * 5.0f)) & 1);
+        else if (walking) snprintf(nkey, sizeof nkey, "npc_%d_w%d", i, ((int)(st->animT * 6.0f)) & 1);
+        else              snprintf(nkey, sizeof nkey, "npc_%d_i%d", i, ((int)(st->animT * 4.0f)) & 3);
         int nfi = spr_named(&S_NPCS, nkey);
+        if (nfi < 0) { snprintf(nkey, sizeof nkey, "npc_%d_i0", i); nfi = spr_named(&S_NPCS, nkey); }
         if (nfi >= 0) {
-            bool faceRight = (P.x >= NPCS[i].x);
-            spr_draw_z(&S_NPCS, nfi, nx, groundY + 8.0f, 0.48f, faceRight);
+            // Sprites are normalized facing right; flipX when facing left
+            spr_draw_z(&S_NPCS, nfi, nx, groundY + 8.0f, 0.48f, st->facing < 0);
             if (NPCS[i].isShop) ui_draw_sc_z("inv_rosary", nx, groundY - 46.0f, 0.56f, 0.52f);
         } else if (NPCS[i].isShop) {
             ui_draw_sc("inv_backboard", nx, ny - 2.0f, 0.46f);
@@ -5296,7 +5390,7 @@ static void draw_top(void) {
         } else {
             ui_draw_sc("map_pin", nx, ny, 0.85f);
         }
-        if (fabsf(P.x - NPCS[i].x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f && !D.open && !g_shopOpen) {
+        if (fabsf(P.x - st->x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f && !D.open && !g_shopOpen) {
             const char *hint = NPCS[i].isShop
                 ? ((g_lang == LANG_ZH) ? "↑ 对话 · [X] 商店" : (g_lang == LANG_ES ? "↑ Hablar · [X] Tienda" : "↑ Talk · [X] Shop"))
                 : ((g_lang == LANG_ZH) ? "↑ 对话" : (g_lang == LANG_ES ? "↑ Hablar" : "↑ Talk"));
@@ -5307,12 +5401,16 @@ static void draw_top(void) {
     if (!strcmp(R.id, "bonetown") &&
         (!(g_storyFlags & STORY_BONETOWN_WEAK) || g_faintT > 0.0f || g_storyDlgStage > 0 ||
          (D.open && (strstr(D.speaker, "侍女") || strstr(D.speaker, "Maid") || strstr(D.speaker, "Cuidadora"))))) {
-        int mfrm = ((int)(g_uiClock * 3.0f)) & 1;
-        int mfi = spr_named(&S_NPCS, mfrm ? "npc_1_1" : "npc_1_0");
+        bool mtalk = D.open && (strstr(D.speaker, "侍女") || strstr(D.speaker, "Maid") || strstr(D.speaker, "Cuidadora"));
+        char mkey[24];
+        if (mtalk) snprintf(mkey, sizeof mkey, "npc_1_t%d", ((int)(g_uiClock * 5.0f)) & 1);
+        else       snprintf(mkey, sizeof mkey, "npc_1_i%d", ((int)(g_uiClock * 4.0f)) & 3);
+        int mfi = spr_named(&S_NPCS, mkey);
+        if (mfi < 0) mfi = spr_named(&S_NPCS, "npc_1_i0");
         if (mfi >= 0) {
             float mx = (71.2f - cx) * PPU + TOP_W / 2.0f;
             float mgy = (cy - 6.0f) * PPU + TOP_H / 2.0f;
-            spr_draw_z(&S_NPCS, mfi, mx, mgy + 4.0f, 0.62f, P.x > 71.2f);
+            spr_draw_z(&S_NPCS, mfi, mx, mgy + 4.0f, 0.62f, P.x < 71.2f);
         }
     }
     draw_drops(cx, cy);
@@ -5873,53 +5971,83 @@ static void draw_top(void) {
         zh_draw_centered((g_lang == LANG_ZH) ? "↑/↓ 选择 · A 传送 · B 关闭" : (g_lang == LANG_ES ? "↑/↓ · A Viajar · B Cerrar" : "↑/↓ · A Travel · B Close"),
                          TOP_W / 2.0f, TOP_H - 22.0f, 0.36f, C2D_Color32(210, 200, 190, 225));
     }
-    // Authentic Silksong Merchant Shop Overlay (ZERO hand-drawn UI!)
+    // Authentic Silksong Merchant Shop Overlay (Merchant portrait + 7-item localized list!)
     if (g_shopOpen) {
-        C2D_DrawRectSolid(0, 0, 0.82f, TOP_W, TOP_H, C2D_Color32(8, 6, 12, 234));
-        ui_draw_sc("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.45f);
-        extra_draw("shop_header", TOP_W / 2.0f, 16.0f, 0.90f, 0.83f);
-        zh_draw(g_shopTitle, 28, 12, 0.64f, C2D_Color32(255, 242, 215, 255));
+        C2D_DrawRectSolid(0, 0, 0.82f, TOP_W, TOP_H, C2D_Color32(6, 5, 10, 238));
+        ui_draw_sc("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.48f);
+        extra_draw("shop_header", TOP_W / 2.0f, 14.0f, 0.92f, 0.83f);
+        zh_draw(g_shopTitle, 22, 10, 0.56f, C2D_Color32(255, 242, 215, 255));
         char rstr[32]; snprintf(rstr, sizeof rstr, "%d", P.rosaries);
-        ui_draw_sc("inv_rosary", TOP_W - 72, 22, 0.80f);
-        zh_draw(rstr, TOP_W - 58, 14, 0.58f, C2D_Color32(255, 240, 225, 255));
-        ui_draw_sc("inv_divider", TOP_W / 2.0f, 36, 1.80f);
+        ui_draw_sc("inv_rosary", TOP_W - 68, 19, 0.76f);
+        zh_draw(rstr, TOP_W - 54, 11, 0.54f, C2D_Color32(255, 240, 225, 255));
+        ui_draw_sc("inv_divider", TOP_W / 2.0f, 34, 1.80f);
+
+        // Left column: Merchant portrait card (x=12..88)
+        C2D_DrawRectSolid(12.0f, 42.0f, 0.83f, 76.0f, 162.0f, C2D_Color32(18, 14, 24, 215));
+        C2D_DrawRectSolid(12.0f, 42.0f, 0.835f, 76.0f, 1.5f, C2D_Color32(185, 165, 142, 155));
+        C2D_DrawRectSolid(12.0f, 202.5f, 0.835f, 76.0f, 1.5f, C2D_Color32(185, 165, 142, 155));
+        int midx = (g_activeNpcIdx >= 0 && g_activeNpcIdx < NUM_NPCS) ? g_activeNpcIdx : 0;
+        char pkey[24];
+        if (g_shopMsgT > 0.0f) snprintf(pkey, sizeof pkey, "npc_%d_t%d", midx, ((int)(g_uiClock * 6.0f)) & 1);
+        else                   snprintf(pkey, sizeof pkey, "npc_%d_i%d", midx, ((int)(g_uiClock * 4.0f)) & 3);
+        int pfi = spr_named(&S_NPCS, pkey);
+        if (pfi < 0) { snprintf(pkey, sizeof pkey, "npc_%d_i0", midx); pfi = spr_named(&S_NPCS, pkey); }
+        if (pfi >= 0) spr_draw_z(&S_NPCS, pfi, 50.0f, 128.0f, 0.85f, false);
+        const char *mname = (g_lang == LANG_ZH) ? NPCS[midx].nameZh : (g_lang == LANG_ES ? NPCS[midx].nameEs : NPCS[midx].nameEn);
+        zh_draw_centered(mname, 50.0f, 138.0f, 0.30f, C2D_Color32(246, 232, 206, 240));
+        ui_draw_sc_z("inv_rosary", 38.0f, 174.0f, 0.72f, 0.85f);
+        zh_draw(rstr, 50.0f, 166.0f, 0.46f, C2D_Color32(255, 244, 218, 255));
+
+        // Right column: 7-item shop list (x=94..TOP_W-12)
+        int curAid = room_region_id(R.id);
         for (int i = 0; i < NUM_SHOP_ITEMS; i++) {
             ShopItem *it = &SHOP_ITEMS[i];
-            float y = 42.0f + i * 24.0f;
+            float y = 41.0f + i * 23.0f;
             bool sel = (i == g_shopSel);
-            int curAid = room_region_id(R.id);
             bool soldOut = (it->kind == 6) ? ((g_mapsOwnedMask & (1u << curAid)) != 0) : (it->bought >= it->maxStock);
-            if (sel) extra_draw("shop_cursor", 22, y + 11, 0.82f, 0.86f);
-            ui_draw_sc(soldOut ? "tool_socket" : "tool_ring", 42, y + 11, 0.78f);
-            ui_draw_sc(it->icon, 42, y + 11, 0.68f);
+            if (sel) {
+                C2D_DrawRectSolid(94.0f, y, 0.83f, TOP_W - 106.0f, 21.0f, C2D_Color32(92, 32, 42, 195));
+                C2D_DrawRectSolid(94.0f, y, 0.835f, TOP_W - 106.0f, 1.0f, C2D_Color32(255, 238, 200, 220));
+                extra_draw("shop_cursor", 102, y + 10.5f, 0.74f, 0.86f);
+            }
+            ui_draw_sc_z(soldOut ? "tool_socket" : "tool_ring", 120, y + 10.5f, 0.70f, 0.84f);
+            ui_draw_sc_z(it->icon, 120, y + 10.5f, 0.62f, 0.85f);
+            const char *iname = (g_lang == LANG_ZH) ? it->nameZh : (g_lang == LANG_ES ? it->nameEs : it->nameEn);
+            const char *idesc = (g_lang == LANG_ZH) ? it->descZh : (g_lang == LANG_ES ? it->descEs : it->descEn);
             char line[128];
             if (it->kind == 6) {
-                if (g_lang == LANG_ZH)
-                    snprintf(line, sizeof line, "%s 地图  ·  %s", region_name_loc(curAid), it->descZh);
-                else if (g_lang == LANG_ES)
-                    snprintf(line, sizeof line, "Mapa de %s", region_name_loc(curAid));
-                else
-                    snprintf(line, sizeof line, "%s Map", region_name_loc(curAid));
+                snprintf(line, sizeof line, "%s · %s", region_name_loc(curAid), iname);
             } else {
-                snprintf(line, sizeof line, "%s  ·  %s", it->nameZh, it->descZh);
+                snprintf(line, sizeof line, "%s · %s", iname, idesc);
             }
             u32 col = soldOut ? C2D_Color32(120, 118, 128, 190) :
                       (sel ? C2D_Color32(255, 252, 240, 255) : C2D_Color32(205, 200, 212, 235));
-            zh_draw(line, 62, y + 2, 0.48f, col);
+            zh_draw(line, 136, y + 3, 0.40f, col);
             if (soldOut) {
                 zh_draw((g_lang == LANG_ZH) ? "已售罄" : (g_lang == LANG_ES ? "Agotado" : "Sold"),
-                        TOP_W - 62, y + 3, 0.44f, C2D_Color32(145, 140, 150, 200));
+                        TOP_W - 56, y + 4, 0.36f, C2D_Color32(145, 140, 150, 200));
             } else {
+                char stk[16];
+                if (it->maxStock > 1) {
+                    snprintf(stk, sizeof stk, "%d/%d", it->bought, it->maxStock);
+                    zh_draw(stk, TOP_W - 86, y + 4, 0.34f, C2D_Color32(182, 176, 188, 210));
+                }
                 char cstr[16]; snprintf(cstr, sizeof cstr, "%d", it->cost);
-                ui_draw_sc("inv_rosary", TOP_W - 62, y + 11, 0.62f);
-                zh_draw(cstr, TOP_W - 50, y + 3, 0.48f,
-                        P.rosaries >= it->cost ? C2D_Color32(255, 240, 210, 255) : C2D_Color32(220, 95, 95, 235));
+                ui_draw_sc_z("inv_rosary", TOP_W - 52, y + 10.5f, 0.56f, 0.85f);
+                zh_draw(cstr, TOP_W - 42, y + 3, 0.40f,
+                        P.rosaries >= it->cost ? C2D_Color32(255, 240, 210, 255) : C2D_Color32(225, 95, 95, 235));
             }
         }
-        ui_draw_sc("inv_divider", TOP_W / 2.0f, TOP_H - 28, 1.80f);
-        zh_draw_centered("[↑/↓] 选择   [A] 购买   [B] 离开", TOP_W / 2.0f, TOP_H - 22, 0.44f, C2D_Color32(210, 205, 218, 225));
+        ui_draw_sc("inv_divider", TOP_W / 2.0f, TOP_H - 30, 1.80f);
+        if (g_shopMsgT > 0.0f && g_shopMsg[0]) {
+            zh_draw_centered(g_shopMsg, TOP_W / 2.0f, TOP_H - 24, 0.40f, C2D_Color32(255, 244, 195, 255));
+        } else {
+            const char *sft = (g_lang == LANG_ZH) ? "↑/↓ 选择 · A 购买 · B 离开"
+                            : (g_lang == LANG_ES ? "↑/↓ Elegir · A Comprar · B Salir" : "↑/↓ Select · A Buy · B Leave");
+            zh_draw_centered(sft, TOP_W / 2.0f, TOP_H - 24, 0.38f, C2D_Color32(210, 205, 218, 225));
+        }
     }
-    if (g_shopMsgT > 0.0f && g_shopMsg[0]) {
+    if (!g_shopOpen && g_shopMsgT > 0.0f && g_shopMsg[0]) {
         zh_draw_centered(g_shopMsg, TOP_W / 2.0f, 52.0f, 0.54f, C2D_Color32(255, 248, 210, 255));
     }
     // Authentic Silksong Dialogue Box overlay (multi-page <page>/<hpage> in ZH/EN/ES)
@@ -6680,10 +6808,11 @@ int main(void) {
             }
         }
         const char *osEnv = getenv("SS_OPEN_SHOP");
-        if (osEnv && atoi(osEnv) == 1) {
+            if (osEnv && atoi(osEnv) == 1) {
             g_shopOpen = true; g_shopSel = 0;
             for (int i = 0; i < NUM_NPCS; i++) {
                 if (!strcmp(NPCS[i].room, R.id) && NPCS[i].isShop) {
+                    g_activeNpcIdx = i;
                     snprintf(g_shopTitle, sizeof g_shopTitle, "%s", NPCS[i].nameZh);
                     break;
                 }
@@ -6944,6 +7073,7 @@ int main(void) {
             if (g_colMsgT > 0) { g_colMsgT -= dt; if (g_colMsgT < 0) g_colMsgT = 0; }
             if (g_actCardT > 0) { g_actCardT -= dt; if (g_actCardT < 0) g_actCardT = 0; }
             if (g_bugCryCd > 0) { g_bugCryCd -= dt; if (g_bugCryCd < 0) g_bugCryCd = 0; }
+            update_npcs(dt);
             if (g_bellwayOpen) {
                 if (down & KEY_DUP) {
                     for (int k = 1; k <= NUM_BELLWAYS; k++) {
@@ -7272,9 +7402,10 @@ int main(void) {
                         if (!acted) {
                             for (int i = 0; i < NUM_NPCS; i++) {
                                 if (!strcmp(NPCS[i].room, R.id) &&
-                                    fabsf(P.x - NPCS[i].x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f) {
+                                    fabsf(P.x - g_npcState[i].x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f) {
                                     const char *nm = (g_lang == LANG_ZH) ? NPCS[i].nameZh :
                                                      (g_lang == LANG_ES ? NPCS[i].nameEs : NPCS[i].nameEn);
+                                    g_activeNpcIdx = i;
                                     g_dlgHasShop = NPCS[i].isShop;
                                     snprintf(g_shopTitle, sizeof g_shopTitle, "%s", nm);
                                     dialogue_open(nm, NPCS[i].sheet, NPCS[i].key);
@@ -7290,9 +7421,10 @@ int main(void) {
                     if (!D.open && !g_shopOpen && (down & KEY_X)) {
                         for (int i = 0; i < NUM_NPCS; i++) {
                             if (NPCS[i].isShop && !strcmp(NPCS[i].room, R.id) &&
-                                fabsf(P.x - NPCS[i].x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f) {
+                                fabsf(P.x - g_npcState[i].x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f) {
                                 const char *nm = (g_lang == LANG_ZH) ? NPCS[i].nameZh :
                                                  (g_lang == LANG_ES ? NPCS[i].nameEs : NPCS[i].nameEn);
+                                g_activeNpcIdx = i;
                                 snprintf(g_shopTitle, sizeof g_shopTitle, "%s", nm);
                                 g_shopOpen = true; g_shopSel = 0;
                                 break;
