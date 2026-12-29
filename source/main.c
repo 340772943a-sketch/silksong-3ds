@@ -2532,10 +2532,12 @@ static void update_drops(float dt) {
                 if (d->kind == 0) {
                     P.rosaries += d->val;
                     g_currencyT = 4.0f;
+                    vfx_spawn("rflash_", 3, d->x, d->y, 0.24f, 0.72f, 1.05f, false, true);
                     ss_audio_sfx("land");
                 } else if (d->kind == 4) {
                     P.shards += d->val;
                     g_currencyT = 4.0f;
+                    vfx_spawn("rflash_", 3, d->x, d->y, 0.24f, 0.65f, 0.95f, false, true);
                     ss_audio_sfx("land");
                 } else if (d->kind == 5) {
                     unlock_pickup_kind("moss_berry");
@@ -2627,6 +2629,8 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
             e->timer = 0.45f; e->animT = 0;
             burst_parts(e->x, e->y, 24, 11.0f, 0.55f, 3.5f, 14.0f, 255, 245, 220);
             vfx_spawn("pblast_", 4, e->x, e->y + 1.2f, 0.65f, 0.8f, 2.2f, false, true);
+            vfx_spawn("quake_", 4, e->x, e->y + 0.5f, 0.58f, 0.9f, 2.1f, false, true);
+            if (!strncmp(R.id, "abyss", 5)) vfx_spawn("shade_", 4, e->x, e->y + 1.0f, 0.65f, 1.0f, 2.0f, false, true);
             ss_audio_sfx("boss_die");
             if (!strcmp(R.id, "cradle_03") && !(g_storyFlags & STORY_ENDING_A)) {
                 g_storyFlags |= STORY_ENDING_A;
@@ -2718,10 +2722,12 @@ static void cast_silk_skill(void) {
         int dmg = (int)roundf(15.0f * sm);
         spawn_proj(0, P.x + P.facing * 0.8f, P.y + 0.9f, P.facing * 34.0f, 0.0f, dmg, 0.65f);
         burst_parts(P.x + P.facing * 0.8f, P.y + 0.9f, 12, 9.0f, 0.30f, 2.8f, 0.0f, 255, 250, 240);
+        vfx_spawn("fball_", 4, P.x + P.facing * 1.1f, P.y + 0.9f, 0.34f, 0.80f, 1.35f, P.facing < 0, true);
     } else if (sk == 1) {
         /* Thread Storm: radial silk AoE around Hornet (18 base dmg) */
         int dmg = (int)roundf(18.0f * sm);
         burst_parts(P.x, P.y + 0.9f, 22, 11.0f, 0.38f, 3.0f, 0.0f, 255, 252, 245);
+        vfx_spawn("web_", 4, P.x, P.y + 0.9f, 0.42f, 0.95f, 1.65f, false, true);
         for (int i = 0; i < g_nEnemies; i++) {
             Enemy *e = &g_enemies[i];
             if (e->life != ES_ALIVE) continue;
@@ -2734,6 +2740,7 @@ static void cast_silk_skill(void) {
         int dmg = (int)roundf(20.0f * sm);
         P.invulnT = 0.45f;
         burst_parts(P.x, P.y + 0.9f, 18, 10.0f, 0.32f, 2.8f, 0.0f, 255, 220, 225);
+        vfx_spawn("parry_", 3, P.x, P.y + 0.9f, 0.32f, 0.90f, 1.55f, P.facing < 0, true);
         for (int i = 0; i < g_nEnemies; i++) {
             Enemy *e = &g_enemies[i];
             if (e->life != ES_ALIVE) continue;
@@ -2752,6 +2759,8 @@ static void cast_silk_skill(void) {
         /* Rune Rage: silk rune detonation AoE (22 base dmg) */
         int dmg = (int)roundf(22.0f * sm);
         burst_parts(P.x + P.facing * 1.5f, P.y + 0.9f, 24, 12.0f, 0.45f, 3.2f, 0.0f, 255, 210, 230);
+        vfx_spawn("rping_", 3, P.x + P.facing * 1.5f, P.y + 0.9f, 0.40f, 0.90f, 1.65f, false, true);
+        vfx_spawn("fball_", 4, P.x + P.facing * 1.5f, P.y + 0.9f, 0.42f, 0.95f, 1.60f, false, true);
         for (int i = 0; i < g_nEnemies; i++) {
             Enemy *e = &g_enemies[i];
             if (e->life != ES_ALIVE) continue;
@@ -2761,6 +2770,7 @@ static void cast_silk_skill(void) {
         }
     } else if (sk == 5) {
         /* Pale Nails: 3 homing pale needles (8 base dmg each = 24 total) */
+        vfx_spawn("shade_", 4, P.x, P.y + 1.0f, 0.44f, 0.85f, 1.45f, P.facing < 0, true);
         int dmg = (int)roundf(8.0f * sm);
         for (int k = 0; k < 3; k++) {
             float vy = (k - 1) * 4.0f;
@@ -3378,6 +3388,7 @@ static void update_enemies(float dt) {
                 P.dying = true; P.deathT = 1.15f;
                 P.vx = 0; P.vy = 0;
                 play_anim("Death", true);
+                vfx_spawn("death_fx_", 4, P.x, P.y + 0.6f, 0.65f, 0.85f, 1.55f, false, true);
                 ss_audio_sfx("hero_die");
             }
         }
@@ -3496,6 +3507,8 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
     /* Quickening / Sprint (official 11.5 u/s after holding run >= 0.35s) */
     if (P.hasSprint && (P.onGround || P.coyoteT > 0.0f) && fabsf(move) > 0.5f && P.dashT <= 0) {
         P.sprintT += FIXED_DT;
+        if (P.sprintT >= 0.35f && ((int)(g_uiClock * 16.0f) & 3) == 0)
+            vfx_spawn("sprint_wind", 1, P.x - P.facing * 0.9f, P.y + 0.85f, 0.22f, 0.58f, 0.95f, P.facing < 0, true);
     } else {
         P.sprintT = 0.0f;
     }
@@ -3612,6 +3625,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             P.vy = 28.0f; P.onGround = false; P.jumping = false;
             play_anim("Airborne", true);
             vfx_spawn("wings_", 4, P.x, P.y + 0.6f, 0.38f, 0.90f, 1.45f, false, true);
+            vfx_spawn("sjump_", 3, P.x, P.y + 1.0f, 0.42f, 0.85f, 1.55f, false, true);
             ss_audio_sfx("jump");
             burst_parts(P.x, P.y + 0.2f, 16, 7.0f, 0.40f, 2.8f, 4.0f, 255, 250, 240);
 #ifdef __HOST__
@@ -3620,6 +3634,9 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         } else if (downHeld && P.hasNeedolin && P.onGround) {
             P.needolinT = 0.60f;
             ss_audio_sfx("bind");
+            vfx_spawn("dream_", 4, P.x, P.y + 1.0f, 0.50f, 0.80f, 1.45f, false, true);
+            vfx_spawn("rping_", 3, P.x, P.y + 1.1f, 0.45f, 0.70f, 1.35f, false, true);
+            vfx_spawn("dream_wisp", 1, P.x, P.y + 1.5f, 0.65f, 0.60f, 1.10f, false, true);
             burst_parts(P.x, P.y + 1.2f, 14, 4.0f, 0.55f, 2.5f, -3.0f, 245, 235, 255);
 #ifdef __HOST__
             HMET.needolinPlays++;
@@ -4477,6 +4494,11 @@ static void draw_enemy(const Enemy *e, float cx, float cy) {
     int fi = S_ENEMY.animFrames[an->first + fidx];
     spr_draw_tinted(&S_ENEMY, fi, sx, sy, e->facing > 0, useTint);
     if (e->flashT > 0.08f) extra_draw("hit_white", sx, sy - 4.0f, 0.72f, 0.62f);
+    if (e->kind == EK_BOSS && e->state == 5) {
+        set_additive(true);
+        vfx_draw("stun_loop", sx, sy - 18.0f, 0.62f + 0.08f * sinf(g_uiClock * 10.0f), 0.63f, false, 235);
+        set_additive(false);
+    }
 }
 
 static void draw_waters(float cx, float cy) {
@@ -5098,15 +5120,22 @@ static void draw_top(void) {
     }
     draw_parts(cx, cy);
     draw_vfx(cx, cy);
-    // Boss arena vertical battle gate bars (official Bone_Ant_Battle_Gate sprite from sharedeffects!)
+    // Regional boss arena vertical battle gate bars (real sharedeffects gate sprites per biome!)
     if (g_arenaLocked) {
+        const char *gSpr = "gate_bar";
+        if (!strncmp(R.id, "tut_", 4) || !strncmp(R.id, "moss", 4)) gSpr = "gate_clover";
+        else if (!strncmp(R.id, "shell", 5)) gSpr = "gate_shell";
+        else if (!strncmp(R.id, "cog_", 4) || !strncmp(R.id, "song_", 5) || !strncmp(R.id, "library_", 8)) gSpr = "gate_cog";
+        else if (!strncmp(R.id, "swamp", 5) || !strncmp(R.id, "dust", 4)) gSpr = "gate_swamp";
+        else if (!strncmp(R.id, "coral", 5)) gSpr = "gate_coral";
+        if (spr_named(&S_VFX, gSpr) < 0) gSpr = "gate_bar";
         for (int s = 0; s < 2; s++) {
             float gx = (s == 0 ? g_arenaMinX : g_arenaMaxX);
             float sx = (gx - cx) * PPU + TOP_W / 2.0f;
             if (sx < -40 || sx > TOP_W + 40) continue;
             for (int r = 0; r < 6; r++) {
                 float sy = (cy - (g_arenaFloorY + 1.0f + r * 2.35f)) * PPU + TOP_H / 2.0f;
-                vfx_draw("gate_bar", sx, sy, 0.62f, 0.64f, s == 1, 250);
+                vfx_draw(gSpr, sx, sy, 0.62f, 0.64f, s == 1, 250);
             }
         }
     }
@@ -5648,9 +5677,11 @@ static void draw_top(void) {
             if (spr_named(&S_VFX, mn) >= 0) vfx_draw(mn, TOP_W / 2.0f, 102.0f, 0.95f, 0.94f, false, al);
             else extra_draw("mask_upg", TOP_W / 2.0f, 102.0f, 0.85f, 0.94f);
         } else if (g_upgPopKind == 3) {
-            extra_draw("prompt_skill", TOP_W / 2.0f, 102.0f, 0.95f, 0.94f);
+            if (spr_named(&S_VFX, "pr_spear") >= 0) vfx_draw("pr_spear", TOP_W / 2.0f, 102.0f, 1.05f, 0.94f, false, al);
+            else extra_draw("prompt_skill", TOP_W / 2.0f, 102.0f, 0.95f, 0.94f);
         } else {
-            extra_draw("prompt_crest", TOP_W / 2.0f, 102.0f, 0.82f, 0.94f);
+            if (spr_named(&S_VFX, "pr_seafarer") >= 0) vfx_draw("pr_seafarer", TOP_W / 2.0f, 102.0f, 0.95f, 0.94f, false, al);
+            else extra_draw("prompt_crest", TOP_W / 2.0f, 102.0f, 0.82f, 0.94f);
         }
         zh_draw_centered(g_upgPopTitle, TOP_W / 2.0f, 140.0f, 0.54f, C2D_Color32(255, 248, 225, al));
     }
@@ -5681,6 +5712,9 @@ static void draw_top(void) {
         char sn[16]; snprintf(sn, sizeof sn, "snap_%d", sf);
         vfx_draw(sn, TOP_W * 0.25f, TOP_H * 0.42f, 0.85f, 0.79f, false, (u8)(95.0f + 70.0f * pulse));
         vfx_draw(sn, TOP_W * 0.75f, TOP_H * 0.56f, 0.85f, 0.79f, true,  (u8)(95.0f + 70.0f * pulse));
+        int csf = ((int)(g_uiClock * 7.0f)) % 4;
+        char csn[16]; snprintf(csn, sizeof csn, "cslash_%d", csf);
+        vfx_draw(csn, TOP_W * 0.50f, TOP_H * 0.48f, 1.35f, 0.79f, (csf & 1) != 0, (u8)(55.0f + 45.0f * pulse));
         set_additive(false);
         if (g_weakMode == 2) {
             for (int k = 0; k < 3; k++) {
@@ -5936,10 +5970,34 @@ static void draw_bottom(void) {
 
     bool isTut = (!strcmp(R.id, "tut_01") || !strcmp(R.id, "tut_02") || !strcmp(R.id, "tut_03"));
     if (!isTut) {
-        // Clean room badge on pure black for rooms without baked map atlas slices yet
-        ui_draw_sc("inv_divider", BOT_W / 2.0f, BOT_H / 2.0f - 18.0f, 1.25f);
-        zh_draw_centered(R.id, BOT_W / 2.0f, BOT_H / 2.0f - 10.0f, 0.58f, C2D_Color32(235, 230, 225, 220));
-        ui_draw_sc("inv_divider", BOT_W / 2.0f, BOT_H / 2.0f + 16.0f, 1.25f);
+        // Real hand-drawn map slice lookup (exact room first, then major area representative!)
+        char mkey[40]; snprintf(mkey, sizeof mkey, "map_%s", R.id);
+        int om = spr_named(&S_MAPS, mkey);
+        if (om < 0) {
+            int aid = room_region_id(R.id);
+            static const char *REG_MAP[16] = {
+                "map_tut01", "map_bonetown", "map_tut02", "map_bone_01",
+                "map_dock_01", "map_greymoor_01", "map_shellwood_01", "map_belltown",
+                "map_song_01", "map_bone_10", "map_abyss_01", "map_bay_01",
+                "map_bone_10", "map_peak_01", "map_greymoor_01", "map_library_01"
+            };
+            om = spr_named(&S_MAPS, REG_MAP[aid]);
+        }
+        if (om >= 0) {
+            const Frame *mf = &S_MAPS.frames[om];
+            float cx = BOT_W / 2.0f, cy = BOT_H / 2.0f - 10.0f;
+            float sc = fminf(240.0f / fmaxf(1.0f, (float)mf->w), 150.0f / fmaxf(1.0f, (float)mf->h));
+            C2D_DrawImageAt(mf->img, floorf(cx - mf->w * sc * 0.5f), floorf(cy - mf->h * sc * 0.5f), 0.5f, NULL, sc, sc);
+            float px = cx - mf->w * sc * 0.5f + fminf(1.0f, fmaxf(0.0f, P.x / (float)R.w)) * mf->w * sc;
+            float py = cy - mf->h * sc * 0.5f + fminf(1.0f, fmaxf(0.0f, 1.0f - P.y / (float)R.h)) * mf->h * sc;
+            float pulse = 1.0f + 0.16f * sinf(g_uiClock * 6.0f);
+            extra_draw("map_scarab", px, py, 0.72f * pulse, 0.70f);
+            zh_draw_centered(R.id, BOT_W / 2.0f, BOT_H - 28.0f, 0.42f, C2D_Color32(235, 228, 218, 225));
+        } else {
+            ui_draw_sc("inv_divider", BOT_W / 2.0f, BOT_H / 2.0f - 18.0f, 1.25f);
+            zh_draw_centered(R.id, BOT_W / 2.0f, BOT_H / 2.0f - 10.0f, 0.58f, C2D_Color32(235, 230, 225, 220));
+            ui_draw_sc("inv_divider", BOT_W / 2.0f, BOT_H / 2.0f + 16.0f, 1.25f);
+        }
         return;
     }
 
@@ -6603,6 +6661,8 @@ int main(void) {
                     if (g_wakeT >= 1.85f && !g_wakeNeedleSfx) {
                         g_wakeNeedleSfx = true;
                         ss_audio_sfx("hit");
+                        vfx_spawn("rping_", 3, P.x + 1.4f, P.y + 0.6f, 0.45f, 0.85f, 1.55f, false, true);
+                        vfx_spawn("dream_wisp", 1, P.x, P.y + 1.3f, 0.70f, 0.65f, 1.15f, false, true);
                         burst_parts(P.x + 1.4f, P.y + 0.4f, 10, 5.5f, 0.35f, 2.4f, 10.0f, 235, 245, 230);
                     }
                     update_parts(dt);
@@ -6671,6 +6731,8 @@ int main(void) {
                             g_storyFlags |= STORY_BONETOWN_WEAK;
                             g_weakT = 0.0f; g_weakMode = 0;
                             g_faintT = 1.6f; P.vx = 0; P.vy = 0;
+                            vfx_spawn("death_fx_", 4, P.x, P.y + 0.6f, 0.65f, 0.85f, 1.55f, false, true);
+                            vfx_spawn("shade_", 4, P.x, P.y + 0.9f, 0.60f, 0.80f, 1.40f, false, true);
                             play_anim("Idle Hurt", true);
                         } else if (g_weakT <= 0.0f) {
                             g_weakT = 0.0f; g_weakMode = 0;
@@ -6840,6 +6902,7 @@ int main(void) {
                             P.bindT = 0.95f; P.vx = 0; P.vy = 0;
                             play_anim("BindCharge Ground", true);
                             vfx_spawn("focus_ring", 1, P.x, P.y + 1.0f, 0.58f, 0.45f, 1.35f, false, true);
+                            vfx_spawn("bell_sh_", 4, P.x, P.y + 1.0f, 0.58f, 0.75f, 1.35f, false, true);
                             ss_audio_sfx("bind");
                         }
                         float move = 0;

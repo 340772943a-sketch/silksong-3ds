@@ -223,9 +223,18 @@ def main():
     extract_seq(se_tk, ("double_jump_wings",), 4, "wings", 72, items)
     extract_seq(se_tk, ("sharp_flash",), 3, "flash", 72, items)
     extract_seq(se_tk, ("Bone_Ant_Battle_Gate0000", "bone_gate_"), 1, "gate_bar", 80, items)
+    extract_seq(se_tk, ("fireball_spiral",), 4, "fball", 64, items)
+    extract_seq(se_tk, ("quake_lvl2_blast_", "quake_impact_"), 4, "quake", 88, items)
+    extract_seq(se_tk, ("dream_nail_impact",), 4, "dream", 72, items)
+    extract_seq(se_tk, ("shellwood_root_gate",), 1, "gate_shell", 72, items)
+    extract_seq(se_tk, ("cog_core_battle_gate",), 1, "gate_cog", 72, items)
+    extract_seq(se_tk, ("clover_gate",), 1, "gate_clover", 72, items)
+    extract_seq(se_tk, ("battle_gate_swamp",), 1, "gate_swamp", 72, items)
+    extract_seq(se_tk, ("Coral_Tower_Gate",), 1, "gate_coral", 72, items)
 
     # 2. blackthread_assets_all.bundle
-    bt_tex, _, _ = load_bundle_tex_and_sprites("blackthread_assets_all.bundle")
+    bt_tex, _, bt_tk = load_bundle_tex_and_sprites("blackthread_assets_all.bundle")
+    extract_seq(bt_tk, ("cast",), 4, "shade", 72, items)
     if "low_health_hit_white0002" in bt_tex:
         im = bt_tex["low_health_hit_white0002"].read().image.convert("RGBA")
         items.append(("weak_flash", fit_max(im, 96)))
@@ -278,6 +287,69 @@ def main():
     # 5. heartpieceupgrade_assets_all.bundle
     _, _, hp_tk = load_bundle_tex_and_sprites("heartpieceupgrade_assets_all.bundle")
     extract_seq(hp_tk, ("HP_UI_fuse", "HP_UI_Fleur_appear"), 4, "hp_fuse", 72, items)
+
+    def add_spr_safe(spr_dict, tex_dict, src, dst, md):
+        im = None
+        if tex_dict and src in tex_dict:
+            try:
+                im = tex_dict[src].read().image.convert("RGBA")
+            except Exception:
+                im = None
+        if im is None and spr_dict and src in spr_dict:
+            try:
+                im = spr_dict[src].image.convert("RGBA")
+            except Exception:
+                im = None
+        if im is not None:
+            items.append((dst, fit_max(im, md)))
+            return True
+        return False
+
+    def add_atlas_seq(rel_path, prefix, count, dst_prefix, md):
+        tx, sp, _ = load_bundle_tex_and_sprites(rel_path)
+        names = sorted(k for k in set(list(tx.keys()) + list(sp.keys())) if k.startswith(prefix))
+        chosen = pick_even(names, count)
+        added = 0
+        for i, nm in enumerate(chosen):
+            dst = dst_prefix if count == 1 else f"{dst_prefix}_{i}"
+            if add_spr_safe(sp, tx, nm, dst, md):
+                added += 1
+        if added:
+            print(f"  OK {dst_prefix}: {added} frames from {chosen[:added]}")
+        else:
+            print(f"  MISS atlas seq {dst_prefix} ({rel_path}:{prefix})")
+
+    # 6. globalpoolprefabs_assets_all.bundle (sprint wind, stun loop, rosary flash, dream wisp)
+    gp_tex, gp_spr, _ = load_bundle_tex_and_sprites("globalpoolprefabs_assets_all.bundle")
+    for src, dst, md in [
+        ("Hornet_sprint_particle_02", "sprint_wind", 72),
+        ("stun_effect_loop_particle", "stun_loop", 48),
+        ("dream_particle_03", "dream_wisp", 48),
+    ]:
+        if add_spr_safe(gp_spr, gp_tex, src, dst, md):
+            print(f"  OK {dst}: {src}")
+    rf_names = sorted(k for k in gp_spr if k.startswith("thief_mark_rosary_flash"))
+    for i, nm in enumerate(pick_even(rf_names, 3)):
+        add_spr_safe(gp_spr, gp_tex, nm, f"rflash_{i}", 48)
+    if rf_names:
+        print(f"  OK rflash: {min(3, len(rf_names))} frames")
+
+    # 7. Real-time cutscene & ability spriteatlases
+    add_atlas_seq("atlases_assets_assets/sprites/_atlases/bind_bell.spriteatlas.bundle", "bind_bell_shield_02", 4, "bell_sh", 72)
+    add_atlas_seq("atlases_assets_assets/sprites/_atlases/hornetsuperjumpsilk.spriteatlas.bundle", "rune_ping", 3, "rping", 64)
+    add_atlas_seq("atlases_assets_assets/sprites/_atlases/hornetsuperjumpsilk.spriteatlas.bundle", "super_jump_extra_silk", 3, "sjump", 76)
+    add_atlas_seq("atlases_assets_assets/sprites/_atlases/silk.spriteatlas.bundle", "death_ground_effect", 4, "death_fx", 76)
+    add_atlas_seq("atlases_assets_assets/sprites/_atlases/silk_death_cursed.spriteatlas.bundle", "Silk_cursed_death_slashes", 4, "cslash", 76)
+    add_atlas_seq("atlases_assets_assets/sprites/_atlases/silk_beast_slash.spriteatlas.bundle", "Beast_Slash_Web", 4, "web", 76)
+
+    # 8. Ancestral prompt emblems & prompts bundle
+    pr_tex, pr_spr, _ = load_bundle_tex_and_sprites("prompts_assets_all.bundle")
+    for src, dst in [("Dash_Prompt", "pr_dash"), ("Eva_heal_prompt", "pr_eva"), ("Crest_Seafarer", "pr_seafarer")]:
+        if add_spr_safe(pr_spr, pr_tex, src, dst, 64):
+            print(f"  OK {dst}: {src}")
+    aa_tex, aa_spr, _ = load_bundle_tex_and_sprites("atlases_assets_assets/sprites/_atlases/ancestral_art_prompts.spriteatlas.bundle")
+    if add_spr_safe(aa_spr, aa_tex, "Art_Rune__0000_silk_spear_glow", "pr_spear", 64):
+        print("  OK pr_spear: Art_Rune__0000_silk_spear_glow")
 
     sd_out = os.path.join(WORK, "romfs", "gfx", "ss_vfx.spr")
     write_hksp_rgba4(sd_out, items, maxsize=512, maxh=512)

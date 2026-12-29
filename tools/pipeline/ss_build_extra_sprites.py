@@ -443,8 +443,12 @@ def main():
     title_items.append(("title_bg", bg_full.resize((256, 154), Image.LANCZOS)))
     write_both("ss_title.spr", title_items, maxsize=512)
 
-    # 4. ss_maps.spr (map_tut01, map_tut02, map_tut03, map_bonetown)
+    # 4. ss_maps.spr (core tut/bonetown + 15 major area hand-drawn map slices)
     map_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/hornet_map.spriteatlas.bundle")
+    map_patch_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/hornet_map_patch.spriteatlas.bundle")
+    for k, v in map_patch_sps.items():
+        map_sps.setdefault(k, v)
+    map_lower = {k.lower(): k for k in map_sps}
     map_items = []
     for src, dst, md in [
         ("Tut_01", "map_tut01", 195),
@@ -456,6 +460,20 @@ def main():
             map_items.append((dst, fit_max(map_sps[src], md)))
         else:
             print(f"  MISS map sprite: {src}")
+    EXTRA_MAPS = [
+        "tut_04", "tut_05", "bone_01", "bone_10", "dock_01",
+        "greymoor_01", "belltown", "shellwood_01", "song_01",
+        "library_01", "coral_01", "abyss_01", "peak_01", "swamp_01", "bay_01",
+    ]
+    for rm in EXTRA_MAPS:
+        key = map_lower.get(rm)
+        if not key:
+            cands = sorted(k for kl, k in map_lower.items() if kl.startswith(rm))
+            key = cands[0] if cands else None
+        if key:
+            map_items.append((f"map_{rm}", fit_max(map_sps[key], 132)))
+        else:
+            print(f"  MISS extra map slice: {rm}")
     write_both("ss_maps.spr", map_items, maxsize=512)
 
     # 5. ss_props.spr (cage, bench, grass)
