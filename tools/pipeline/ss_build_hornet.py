@@ -28,6 +28,7 @@ WANT_CLIPS = {
     'Wake Up Ground', 'Bind First', 'BindBurst Ground', 'Idle Hurt', 'Respawn Wake',
     'Collect Normal 1', 'Collect Normal 2', 'Collect Normal 3',
     'Collect Stand 1', 'Collect Stand 2', 'Collect Stand 3',
+    'Surface Idle', 'Surface IdleToSwim', 'Swim Dash',
 }
 
 # Silksong tk2d units -> HK3DS screen px (PPU=16, Hornet ~1.7u tall -> ~27-32px on 3DS)

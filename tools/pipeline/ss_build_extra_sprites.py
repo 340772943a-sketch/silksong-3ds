@@ -483,6 +483,16 @@ def main():
             break
     else:
         print("  MISS prop sprite: grass")
+    caravan_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/caravan.spriteatlas.bundle")
+    if "Caravan_0006_ladder" in caravan_sps:
+        prop_items.append(("ladder", fit_max(caravan_sps["Caravan_0006_ladder"], 48)))
+    else:
+        print("  MISS prop sprite: ladder")
+    bonetown_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/bonetown.spriteatlas.bundle")
+    if "Hornet_Core__0057_bone_51_lift" in bonetown_sps:
+        prop_items.append(("lift", fit_max(bonetown_sps["Hornet_Core__0057_bone_51_lift"], 48)))
+    else:
+        print("  MISS prop sprite: lift")
     write_both("ss_props.spr", prop_items, maxsize=256)
 
     # 6. ss_fx.spr (glow 64x64 soft radial glow)

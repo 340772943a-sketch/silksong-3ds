@@ -106,6 +106,7 @@ def process_scene(args):
     ladders = []
     spools = []
     shops = []
+    box_spans = {} # gid -> (y0, y1) from BoxCollider2D
 
     # 1. Extract Layer-8 BoxCollider2D platforms (thin/floating/jump-through)
     for obj in env.objects:
@@ -113,35 +114,39 @@ def process_scene(args):
             continue
         try:
             tt = obj.read_typetree()
-            if not tt.get("m_Enabled", 1) or tt.get("m_IsTrigger", 0):
+            if not tt.get("m_Enabled", 1):
                 continue
             gid = tt["m_GameObject"]["m_PathID"]
             gn, glayer, active = gos.get(gid, ("?", -1, True))
             if not active or not is_active_chain(gid):
                 continue
             low = gn.lower()
+            wx, wy, sx, sy, rot = get_world(go_to_tr.get(gid, 0))
+            ox = tt.get("m_Offset", {}).get("x", 0.0)
+            oy = tt.get("m_Offset", {}).get("y", 0.0)
+            hx = tt.get("m_Size", {}).get("x", 0.0) * 0.5
+            hy = tt.get("m_Size", {}).get("y", 0.0) * 0.5
+            rad = math.radians(rot)
+            ca, sa = math.cos(rad), math.sin(rad)
+            xs, ys = [], []
+            for dx in (-hx, hx):
+                for dy in (-hy, hy):
+                    lx = (ox + dx) * sx
+                    ly = (oy + dy) * sy
+                    xs.append(wx + lx * ca - ly * sa)
+                    ys.append(wy + lx * sa + ly * ca)
+            x0, x1 = min(xs), max(xs)
+            y0, y1 = min(ys), max(ys)
+            if y1 - y0 >= 1.5:
+                box_spans[gid] = (y0, y1)
+            if tt.get("m_IsTrigger", 0):
+                continue
 
             if glayer == 8:
                 if any(w in low for w in PLAT_SKIP_WORDS):
                     # Allow explicit plat names even if they contain another word
                     if "plat" not in low and "lift" not in low:
                         continue
-                wx, wy, sx, sy, rot = get_world(go_to_tr.get(gid, 0))
-                ox = tt.get("m_Offset", {}).get("x", 0.0)
-                oy = tt.get("m_Offset", {}).get("y", 0.0)
-                hx = tt.get("m_Size", {}).get("x", 0.0) * 0.5
-                hy = tt.get("m_Size", {}).get("y", 0.0) * 0.5
-                rad = math.radians(rot)
-                ca, sa = math.cos(rad), math.sin(rad)
-                xs, ys = [], []
-                for dx in (-hx, hx):
-                    for dy in (-hy, hy):
-                        lx = (ox + dx) * sx
-                        ly = (oy + dy) * sy
-                        xs.append(wx + lx * ca - ly * sa)
-                        ys.append(wy + lx * sa + ly * ca)
-                x0, x1 = min(xs), max(xs)
-                y0, y1 = min(ys), max(ys)
                 bw, bh = x1 - x0, y1 - y0
                 # Keep horizontal platforms inside room bounds (width >= 0.8, thickness <= 3.2)
                 if bw >= 0.8 and bh >= 0.15 and bh <= 3.2 and x1 > 0.5 and x0 < rw - 0.5 and y1 > 1.0 and y1 < rh - 0.5:
@@ -149,9 +154,10 @@ def process_scene(args):
         except Exception:
             pass
 
-    # 2. Extract Ladders, Silk Spools / Cocoons, and Shop/NPC positions from active GameObjects
+    # 2. Extract Ladders, Lifts, Silk Spools / Cocoons, and Shop/NPC positions from active GameObjects
     seen_lad = set()
     seen_spool = set()
+    lift_anchors = []
     for gid, (gn, glayer, active) in gos.items():
         if not active or not is_active_chain(gid):
             continue
@@ -162,11 +168,17 @@ def process_scene(args):
                 key = (round(wx), round(wy))
                 if key not in seen_lad:
                     seen_lad.add(key)
-                    # Standard ladder vertical span around its world position
-                    h = max(4.5, min(14.0, abs(sy) * 5.0))
-                    y0 = max(1.0, wy - h * 0.5)
-                    y1 = min(rh - 1.0, wy + h * 0.5)
+                    if gid in box_spans:
+                        y0, y1 = max(1.0, box_spans[gid][0]), min(rh - 1.0, box_spans[gid][1])
+                    else:
+                        h = max(4.5, min(14.0, abs(sy) * 5.0))
+                        y0 = max(1.0, wy - h * 0.5)
+                        y1 = min(rh - 1.0, wy + h * 0.5)
                     ladders.append((round(wx, 2), round(y0, 2), round(y1, 2)))
+        elif "lift" in low and not any(b in low for b in ("lock", "cog", "sequence", "camlock", "audio", "dust", "strut", "back", "detail", "deatail", "arch", "bg", "set", "pillar", "rail", "frame", "top", "bottom", "wall", "door", "000", "bone_lift_")):
+            wx, wy, _, _ = wpos_scale(gid)
+            if 1.0 < wx < rw - 1.0 and 1.0 < wy < rh - 1.0:
+                lift_anchors.append((wx, wy))
 
         if any(k in low for k in ("silk spool", "silk_spool", "mossbone cocoon", "silk_cocoon", "silk totem", "silk_totem", "spool_pickup")):
             if "cord" in low or "part" in low or "audio" in low:
@@ -182,6 +194,21 @@ def process_scene(args):
             wx, wy, _, _ = wpos_scale(gid)
             if 0.5 < wx < rw - 0.5 and 0.5 < wy < rh - 0.5:
                 shops.append((gn, round(wx, 1), round(wy, 1)))
+
+    # Detect vertical lift shafts (upper & lower lift anchor pairs sharing similar X)
+    if sname == "bonetown":
+        ladders.append((201.60, 6.80, 64.50))
+    elif len(lift_anchors) >= 2:
+        lift_anchors.sort()
+        used_x = []
+        for i in range(len(lift_anchors)):
+            x1, y1 = lift_anchors[i]
+            if any(abs(x1 - ux) < 3.0 for ux in used_x):
+                continue
+            ys = [y2 for x2, y2 in lift_anchors if abs(x2 - x1) < 2.5]
+            if 8.0 <= max(ys) - min(ys) <= 70.0:
+                used_x.append(x1)
+                ladders.append((round(x1, 2), round(max(1.0, min(ys) - 0.5), 2), round(min(rh - 1.0, max(ys) + 0.5), 2)))
 
     # Deduplicate overlapping platforms
     plats.sort()

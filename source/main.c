@@ -2699,6 +2699,12 @@ static void update_enemies(float dt) {
             e->flashT = 0.08f;
             e->x += sinf(e->animT * 55.0f) * 0.08f;
             e->y += cosf(e->animT * 48.0f) * 0.06f;
+            float bMinX = g_arenaLocked ? (g_arenaMinX + 1.25f) : e->minX;
+            float bMaxX = g_arenaLocked ? (g_arenaMaxX - 1.25f) : e->maxX;
+            if (e->x < bMinX) e->x = bMinX;
+            if (e->x > bMaxX) e->x = bMaxX;
+            if (e->y < e->baseY + 1.0f) e->y = e->baseY + 1.0f;
+            if (e->y > e->baseY + 8.0f) e->y = e->baseY + 8.0f;
             if (e->timer <= 0) {
                 e->life = ES_GONE;
                 g_bossDefeated = true;
@@ -2720,14 +2726,24 @@ static void update_enemies(float dt) {
             continue;
         }
 
-        // Knockback decay with real wall & cliff check (crawlers stay on solid ground instead of floating over pits!)
+        // Knockback decay with real wall, cliff & boss arena bounds check!
         if (fabsf(e->kbVx) > 0.1f || fabsf(e->kbVy) > 0.1f) {
             float nx = e->x + e->kbVx * dt;
+            if (e->kind == EK_BOSS) {
+                float bMinX = g_arenaLocked ? (g_arenaMinX + 1.25f) : e->minX;
+                float bMaxX = g_arenaLocked ? (g_arenaMaxX - 1.25f) : e->maxX;
+                if (nx < bMinX) { nx = bMinX; e->kbVx = 0; }
+                if (nx > bMaxX) { nx = bMaxX; e->kbVx = 0; }
+            }
             bool blocked = room_solid(&R, (int)floorf(nx), (int)floorf(e->y));
             if (e->kind == EK_CRAWLER && !room_solid(&R, (int)floorf(nx), (int)floorf(e->y - 0.9f))) blocked = true;
             if (!blocked) e->x = nx;
             if (e->kind != EK_CRAWLER) {
                 float ny = e->y + e->kbVy * dt;
+                if (e->kind == EK_BOSS) {
+                    if (ny < e->baseY + 1.0f) { ny = e->baseY + 1.0f; e->kbVy = 0; }
+                    if (ny > e->baseY + 8.0f) { ny = e->baseY + 8.0f; e->kbVy = 0; }
+                }
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
             }
             e->kbVx *= expf(-10.0f * dt);
@@ -3133,6 +3149,15 @@ static void update_enemies(float dt) {
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
                 if (e->timer <= 0) { e->state = 0; e->timer = 0.85f / phMul; }
             }
+            /* Hard arena containment clamp so bosses can NEVER escape the battle gates */
+            {
+                float bMinX = g_arenaLocked ? (g_arenaMinX + 1.25f) : e->minX;
+                float bMaxX = g_arenaLocked ? (g_arenaMaxX - 1.25f) : e->maxX;
+                if (e->x < bMinX) { e->x = bMinX; if (e->vx < 0) e->vx = 0; }
+                if (e->x > bMaxX) { e->x = bMaxX; if (e->vx > 0) e->vx = 0; }
+                if (e->y < floorY + 1.0f) { e->y = floorY + 1.0f; if (e->vy < 0) e->vy = 0; }
+                if (e->y > ceilY) { e->y = ceilY; if (e->vy > 0) e->vy = 0; }
+            }
         }
 
         // Harpoon Dash (Clawline) or Sharpdart piercing contact hit
@@ -3322,7 +3347,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         P.sprintT = 0.0f;
     }
     float baseRun = (P.hasSprint && P.sprintT >= 0.35f) ? SS_QUICKENING_RUN_SPEED : SS_RUN_SPEED;
-    if (P.inWater) speedMul *= CRESTS[g_crest].waterSpeedMul;
+    if (P.inWater) speedMul *= 0.72f * CRESTS[g_crest].waterSpeedMul;
     P.effRun = baseRun * speedMul;
     P.effJump = SS_JUMP_SPEED * jumpMul;
     P.effDashCd = SS_DASH_COOLDOWN * dashCdMul;
@@ -3786,16 +3811,18 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         }
     }
 
-    // Ladder / Climbable latch & climbing (UP/DOWN climbs, B jumps off!)
+    // Ladder / Climbable / Lift shaft latch & climbing (UP/DOWN climbs, LEFT/RIGHT steps off, B jumps off!)
     int nearLadder = -1;
     for (int i = 0; i < R.nladders; i++) {
         LadderBox *lb = &R.ladders[i];
-        if (fabsf(P.x - lb->x) < 1.15f && P.y >= lb->y0 - 0.6f && P.y <= lb->y1 + 0.6f) {
+        if (fabsf(P.x - lb->x) < 1.35f && P.y >= lb->y0 - 0.6f && P.y <= lb->y1 + 1.1f) {
             nearLadder = i;
             break;
         }
     }
-    if (!P.onLadder && nearLadder >= 0 && (upHeld || (downHeld && P.y > R.ladders[nearLadder].y0 + 0.5f))) {
+    if (!P.onLadder && nearLadder >= 0 &&
+        ((upHeld && P.y <= R.ladders[nearLadder].y1 + 0.35f) ||
+         (downHeld && P.y > R.ladders[nearLadder].y0 + 0.45f))) {
         P.onLadder = true;
         P.jumping = false; P.onGround = false; P.onWall = false;
         P.vx = 0; P.vy = 0;
@@ -3808,20 +3835,35 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             P.onLadder = false;
         } else {
             LadderBox *lb = &R.ladders[nearLadder];
-            P.x += (lb->x - P.x) * 0.35f;
-            float climbV = upHeld ? 7.8f : (downHeld ? -7.8f : 0.0f);
-            P.vx = move * 3.5f;
+            bool isLift = (lb->y1 - lb->y0) > 15.0f;
+            float spd = isLift ? 14.0f : 8.5f;
+            if (fabsf(move) > 0.1f) {
+                float lx = P.x + move * 4.5f * FIXED_DT;
+                if (!hit_box(lx, P.y + 0.80f, 0.32f, 0.72f)) P.x = lx;
+                P.facing = (move > 0) ? 1 : -1;
+                if (fabsf(P.x - lb->x) > 1.35f) P.onLadder = false;
+            } else {
+                P.x += (lb->x - P.x) * 0.28f;
+            }
+            float climbV = upHeld ? spd : (downHeld ? -spd : 0.0f);
+            P.vx = move * 4.5f;
             P.vy = climbV;
             if (jumpPressed) {
                 P.onLadder = false;
                 P.jumping = true; P.jumpSteps = 0; P.jumpQueue = 0;
                 P.vy = P.effJump;
                 ss_audio_sfx("jump");
-            } else {
+            } else if (P.onLadder) {
                 float ny = P.y + P.vy * FIXED_DT;
-                if (ny > lb->y1 + 0.35f) { P.y = lb->y1 + 0.35f; P.onLadder = false; P.onGround = true; }
-                else if (ny < lb->y0 - 0.25f) { P.y = lb->y0; P.onLadder = false; }
-                else if (!hit_box(P.x, ny + 0.80f, 0.30f, 0.78f)) P.y = ny;
+                if (ny >= lb->y1) {
+                    P.y = lb->y1 + 0.05f; P.onLadder = false; P.vy = 0;
+                } else if (ny <= lb->y0) {
+                    P.y = lb->y0; P.onLadder = false; P.vy = 0;
+                } else if (!hit_box(P.x, ny + 0.80f, 0.30f, 0.76f)) {
+                    P.y = ny;
+                } else if (P.vy < 0.0f) {
+                    P.onLadder = false; P.onGround = true; P.vy = 0;
+                }
                 P.fallTime = 0;
                 check_room_gates();
                 return;
@@ -3909,17 +3951,21 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
     }
     }
 
-    // Real Surface Water buoyancy (Hornet floats/swims on water surface instead of walking underwater!)
+    // Real Surface Water swimming buoyancy (submerged waist-deep with ripples & authentic Surface Swim anim!)
     P.inWater = false;
     for (int i = 0; i < R.nwaters; i++) {
         WaterBox *wb = &R.waters[i];
-        if (P.x >= wb->x0 && P.x <= wb->x1 && P.y >= wb->y0 - 0.5f && P.y <= wb->y1 - 0.25f) {
+        if (P.x >= wb->x0 && P.x <= wb->x1 && P.y >= wb->y0 - 0.5f && P.y <= wb->y1 - 0.15f) {
             P.inWater = true;
             if (P.vy <= 0.5f) {
-                P.y = wb->y1 - 0.45f;
+                float targetY = wb->y1 - 0.85f + sinf(g_uiClock * 4.5f) * 0.04f;
+                if (targetY < wb->y0 + 0.2f) targetY = wb->y0 + 0.2f;
+                P.y = targetY;
                 P.vy = 0.0f;
                 P.onGround = true;
                 P.fallTime = 0.0f;
+                if (fabsf(P.vx) > 0.8f && ((int)(g_uiClock * 18.0f) & 3) == 0)
+                    burst_parts(P.x - P.facing * 0.35f, wb->y1 + 0.05f, 1, 2.8f, 0.26f, 1.8f, 10.0f, 165, 235, 215);
 #ifdef __HOST__
                 HMET.waterTouches++;
                 if (fabsf(P.vx) > HMET.maxWaterVx) HMET.maxWaterVx = fabsf(P.vx);
@@ -3992,6 +4038,17 @@ static void player_update_anim(float dt, bool upHeld, bool downHeld) {
     else if (P.dashT > 0) play_anim("Dash", false);
     else if (P.hardLanding) play_anim("HardLand", false);
     else if (P.slashT > 0) { /* keep slash */ }
+    else if (P.onLadder) { play_anim("Wall Slide", false); if (fabsf(P.vy) < 0.5f) dt = 0.0f; }
+    else if (P.inWater) {
+        if (fabsf(P.vx) > 0.5f) {
+            if (spr_anim(&S_HORNET, "Surface IdleToSwim") >= 0) play_anim("Surface IdleToSwim", false);
+            else if (spr_anim(&S_HORNET, "Swim Dash") >= 0) play_anim("Swim Dash", false);
+            else play_anim("Run", false);
+        } else {
+            if (spr_anim(&S_HORNET, "Surface Idle") >= 0) play_anim("Surface Idle", false);
+            else play_anim("Idle", false);
+        }
+    }
     else if (P.turnT > 0 && P.onGround) play_anim("Turn", false);
     else if (P.landT > 0 && P.onGround && fabsf(P.vx) < 0.5f) play_anim("Land", false);
     else if (!P.onGround) {
@@ -4619,15 +4676,38 @@ static void draw_top(void) {
             }
         }
     }
-    // Draw climbable ladder prompts when nearby
-    for (int i = 0; i < R.nladders; i++) {
-        LadderBox *lb = &R.ladders[i];
-        if (fabsf(P.x - lb->x) < 2.2f && P.y >= lb->y0 - 1.5f && P.y <= lb->y1 + 1.5f && !P.onLadder && !D.open && !g_shopOpen) {
+    // Draw real Ladder / Lift shaft sprites + climbable prompt when nearby
+    {
+        int fLad = spr_named(&S_PROPS, "ladder");
+        int fLift = spr_named(&S_PROPS, "lift");
+        for (int i = 0; i < R.nladders; i++) {
+            LadderBox *lb = &R.ladders[i];
             float lx = (lb->x - cx) * PPU + TOP_W / 2.0f;
-            float ly = (cy - (P.y + 2.2f)) * PPU + TOP_H / 2.0f;
-            const char *lh = (g_lang == LANG_ZH) ? "↑ 攀爬" : (g_lang == LANG_ES ? "↑ Escalar" : "↑ Climb");
-            zh_draw_centered(lh, lx, ly, 0.46f, C2D_Color32(255, 248, 225, 255));
-            break;
+            float syTop = (cy - lb->y1) * PPU + TOP_H / 2.0f;
+            float syBot = (cy - lb->y0) * PPU + TOP_H / 2.0f;
+            if (lx > -48.0f && lx < TOP_W + 48.0f && syBot > -48.0f && syTop < TOP_H + 48.0f) {
+                if (fLad >= 0) {
+                    const Frame *lf = &S_PROPS.frames[fLad];
+                    float stepH = (float)(lf->h > 8 ? lf->h : 48);
+                    for (float py = syTop; py < syBot; py += stepH) {
+                        float rem = syBot - py;
+                        float sySc = (rem < stepH) ? (rem / stepH) : 1.0f;
+                        C2D_DrawImageAt(lf->img, floorf(lx - lf->w * 0.5f), floorf(py), 0.48f, NULL, 1.0f, sySc);
+                    }
+                }
+                if ((lb->y1 - lb->y0) > 15.0f && fLift >= 0) {
+                    const Frame *pf = &S_PROPS.frames[fLift];
+                    float pyPlat = (P.onLadder && fabsf(P.x - lb->x) < 1.5f) ? ((cy - P.y) * PPU + TOP_H / 2.0f) : syBot;
+                    C2D_DrawImageAt(pf->img, floorf(lx - pf->w * 0.5f), floorf(pyPlat - pf->h * 0.35f), 0.49f, NULL, 1.0f, 1.0f);
+                }
+            }
+            if (fabsf(P.x - lb->x) < 2.2f && P.y >= lb->y0 - 1.5f && P.y <= lb->y1 + 1.5f && !P.onLadder && !D.open && !g_shopOpen && !g_pauseOpen) {
+                float ly = (cy - (P.y + 2.2f)) * PPU + TOP_H / 2.0f;
+                const char *lh = ((lb->y1 - lb->y0) > 15.0f)
+                    ? ((g_lang == LANG_ZH) ? "↑/↓ 升降梯" : (g_lang == LANG_ES ? "↑/↓ Ascensor" : "↑/↓ Lift"))
+                    : ((g_lang == LANG_ZH) ? "↑/↓ 攀爬" : (g_lang == LANG_ES ? "↑/↓ Escalar" : "↑/↓ Climb"));
+                zh_draw_centered(lh, lx, ly, 0.46f, C2D_Color32(255, 248, 225, 255));
+            }
         }
     }
     // Draw interactive NPCs & Merchants (authentic Silksong sprites + talk/shop prompt when nearby!)
@@ -5621,7 +5701,7 @@ int main(void) {
     player_reset(R.spawnx, R.spawny);
     g_tutStep = 0; g_tutStartX = P.x;
     spawn_enemies_for_room("tut_01");
-    ss_audio_bgm("romfs:/audio/bgm_moss.ogg", true, 0.55f);
+    play_bgm_if_exists("romfs:/audio/bgm_menu.ogg", true, 0.55f, "romfs:/audio/bgm_moss.ogg");
 
 #ifdef __HOST__
     {

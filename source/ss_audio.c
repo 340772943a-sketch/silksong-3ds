@@ -96,6 +96,7 @@ void ss_audio_init(void) {
     load_sfx("boss_die",  "romfs:/audio/boss_die.pcm");
     load_sfx("bind",      "romfs:/audio/bind.pcm");
     load_sfx("hero_die",   "romfs:/audio/hero_die.pcm");
+    load_sfx("roar",       "romfs:/audio/roar.pcm");
     load_sfx("act_card1",  "romfs:/audio/ui_titlecard_pt_1.pcm");
     load_sfx("act_card2",  "romfs:/audio/ui_titlecard_pt_2.pcm");
 }
