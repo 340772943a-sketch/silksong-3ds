@@ -1905,20 +1905,56 @@ static void enter_room_gate(const char *id, const char *entryGate) {
         }
     }
     g_weakMode = 0; g_weakT = 0.0f; g_faintT = 0.0f;
+    g_pickupIdx = -1; g_pickupPhase = 0;
     P.vx = P.vy = 0; P.onGround = P.onWall = P.jumping = P.hardLanding = false;
     P.recoilT = 0.0f; P.recoilVx = 0.0f;
     if (entryGate && !strncmp(entryGate, "bot", 3)) {
         P.vy = 18.5f;
-        if (!room_solid(&R, (int)floorf(P.x), (int)floorf(P.y - 1.5f))) {
-            int dir = (!strcmp(id, "bonetown")) ? 1 : (P.facing ? P.facing : 1);
-            if (hit_box(P.x + (float)dir * 2.5f, P.y + 1.5f, 0.35f, 0.75f) &&
-                !hit_box(P.x - (float)dir * 2.5f, P.y + 1.5f, 0.35f, 0.75f)) {
-                dir = -dir;
+        int ix = (int)floorf(P.x), iy = (int)floorf(P.y);
+        if (!room_solid(&R, ix, iy - 1)) {
+            int pref = (!strcmp(id, "bonetown")) ? 1 : (P.facing ? P.facing : 1);
+            int chosen = 0;
+            int dirs[2] = { pref, -pref };
+            for (int di = 0; di < 2 && !chosen; di++) {
+                int d = dirs[di];
+                for (int dx = 1; dx <= 5 && !chosen; dx++) {
+                    for (int dy = -2; dy <= 3 && !chosen; dy++) {
+                        if (room_solid(&R, ix + d * dx, iy + dy) &&
+                            !room_solid(&R, ix + d * dx, iy + dy + 1) &&
+                            !room_solid(&R, ix + d * dx, iy + dy + 2)) {
+                            chosen = d;
+                        }
+                    }
+                }
             }
-            P.vx = (float)dir * 5.2f;
+            if (!chosen) {
+                chosen = pref;
+                if (hit_box(P.x + (float)chosen * 2.5f, P.y + 1.5f, 0.35f, 0.75f) &&
+                    !hit_box(P.x - (float)chosen * 2.5f, P.y + 1.5f, 0.35f, 0.75f)) {
+                    chosen = -chosen;
+                }
+            }
+            P.vx = (float)chosen * 5.2f;
             P.recoilVx = P.vx;
             P.recoilT = 0.65f;
-            P.facing = dir;
+            P.facing = chosen;
+        }
+    }
+    // Hazard-safe entry nudge + brief entry invulnerability
+    for (int hi = 0; hi < R.nhazards; hi++) {
+        HazardBox *hz = &R.hazards[hi];
+        if (P.x >= hz->x0 - 0.35f && P.x <= hz->x1 + 0.35f &&
+            P.y >= hz->y0 - 0.35f && P.y <= hz->y1 + 0.55f) {
+            float safeY = hz->y1 + 0.6f;
+            if (!hit_box(P.x, safeY + 0.80f, 0.35f, 0.75f)) {
+                P.y = safeY;
+            } else {
+                float lx = hz->x0 - 0.8f, rx = hz->x1 + 0.8f;
+                if (!hit_box(rx, P.y + 0.80f, 0.35f, 0.75f)) P.x = rx;
+                else if (!hit_box(lx, P.y + 0.80f, 0.35f, 0.75f)) P.x = lx;
+            }
+            if (P.invulnT < 0.75f) P.invulnT = 0.75f;
+            break;
         }
     }
     P.wallDir = P.airJumps = P.jumpSteps = P.jumpQueue = P.dashQueue = 0;
@@ -1949,8 +1985,26 @@ static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     visit_room(id);
     trigger_area_banner(id);
     P.x = sx; P.y = sy + 0.3f;
+    if (hit_box(P.x, P.y + 0.80f, 0.35f, 0.75f)) {
+        static const int DY_OFFS[] = { 0, 1, 2, -1 };
+        static const int DX_OFFS[] = { 0, 1, -1, 2, -2, 3, -3 };
+        bool nudged = false;
+        for (int yi = 0; yi < 4 && !nudged; yi++) {
+            for (int xi = 0; xi < 7 && !nudged; xi++) {
+                float tx = sx + (float)DX_OFFS[xi];
+                float ty = sy + 0.3f + (float)DY_OFFS[yi];
+                if (tx >= 1.0f && tx <= (float)R.w - 1.0f && ty >= 1.0f && ty <= (float)R.h - 2.0f &&
+                    !hit_box(tx, ty + 0.80f, 0.35f, 0.75f)) {
+                    P.x = tx; P.y = ty;
+                    nudged = true;
+                }
+            }
+        }
+    }
     g_weakMode = 0; g_weakT = 0.0f; g_faintT = 0.0f;
+    g_pickupIdx = -1; g_pickupPhase = 0;
     P.vx = P.vy = 0; P.onGround = P.onWall = P.jumping = P.hardLanding = false;
+    P.recoilT = 0.0f; P.recoilVx = 0.0f;
     P.wallDir = P.airJumps = P.jumpSteps = P.jumpQueue = P.dashQueue = 0;
     P.coyoteT = P.turnT = P.dashT = P.dashCd = P.slashT = P.landT = 0;
     P.wallStickT = P.wallClingCd = P.fallTime = 0;
@@ -2362,7 +2416,7 @@ static bool save_bench_load(void) {
             if (fscanf(f, "%d %d %u %d %d %d", &mb, &fl, &bwm, &ta, &at, &ncl) == 6) {
                 g_mossBerries = mb >= 0 ? mb : 0;
                 g_fleasRescued = fl >= 0 ? fl : 0;
-                g_bellwayMask = bwm | 1u;
+                g_bellwayMask = bwm;
                 P.toolAmmo = (ta >= 0 && ta <= 10) ? ta : 10;
                 P.activeTool = (at >= 0 && at < 3) ? at : 0;
                 g_nCollectedLog = 0;
@@ -2606,8 +2660,16 @@ static void check_room_gates(void) {
         if (P.x >= g->x0 - 0.35f && P.x <= g->x1 + 0.35f && P.y >= g->y0 - 0.40f && P.y <= g->y1 + 0.50f) {
             char tgt[48], ent[40];
             if (resolve_gate_full(R.id, g->name, g->target, g->entry, tgt, sizeof tgt, ent, sizeof ent) && strcmp(tgt, R.id) != 0) {
-                if (!strcmp(tgt, "song_01")) { start_act_card(2, "song_01"); return; }
-                if (!strcmp(tgt, "abyss_01")) { start_act_card(3, "abyss_01"); return; }
+                if (!strcmp(tgt, "song_01") && !(g_storyFlags & STORY_CITADEL_ARRIVE)) {
+                    g_storyFlags |= STORY_CITADEL_ARRIVE;
+                    start_act_card(2, "song_01");
+                    return;
+                }
+                if (!strcmp(tgt, "abyss_01") && !(g_storyFlags & STORY_ACT3_INTRO)) {
+                    g_storyFlags |= STORY_ACT3_INTRO;
+                    start_cutscene("act_03_intro", false, "abyss_01");
+                    return;
+                }
 #ifdef __HOST__
                 HMET.gateTransitions++;
                 snprintf(HMET.lastTrans, sizeof HMET.lastTrans, "%s:%s->%s:%s", R.id, g->name, tgt, ent);
@@ -5583,39 +5645,52 @@ static void draw_top(void) {
             int curAid = room_region_id(R.id);
             int benchAid = room_region_id(g_benchRoom);
             int cocAid = g_cocoonActive ? room_region_id(g_cocoonRoom) : -1;
+            bool hasCompass = tool_is_owned(5) && TOOLS[5].equipped;
+            bool curOwned = (g_mapsOwnedMask & (1u << curAid)) != 0;
 
             C2D_DrawRectSolid(16.0f, 44.0f, 0.81f, TOP_W - 32.0f, 160.0f, C2D_Color32(10, 9, 14, 190));
             for (int e = 0; e < (int)(sizeof(EDGES)/sizeof(EDGES[0])); e++) {
-                float x0 = REGS[EDGES[e][0]].x + g_mapPanX, y0 = REGS[EDGES[e][0]].y + g_mapPanY;
-                float x1 = REGS[EDGES[e][1]].x + g_mapPanX, y1 = REGS[EDGES[e][1]].y + g_mapPanY;
+                int u = EDGES[e][0], v = EDGES[e][1];
+                bool visU = ((g_mapsOwnedMask & (1u << REGS[u].aid)) != 0) || (REGS[u].aid == curAid);
+                bool visV = ((g_mapsOwnedMask & (1u << REGS[v].aid)) != 0) || (REGS[v].aid == curAid);
+                if (!visU || !visV) continue;
+                float x0 = REGS[u].x + g_mapPanX, y0 = REGS[u].y + g_mapPanY;
+                float x1 = REGS[v].x + g_mapPanX, y1 = REGS[v].y + g_mapPanY;
                 float mx = (x0 + x1) * 0.5f;
                 C2D_DrawRectSolid(fminf(x0, mx), y0 - 0.5f, 0.82f, fabsf(mx - x0) + 1.0f, 1.0f, C2D_Color32(128, 118, 112, 115));
                 C2D_DrawRectSolid(mx - 0.5f, fminf(y0, y1), 0.82f, 1.0f, fabsf(y1 - y0) + 1.0f, C2D_Color32(128, 118, 112, 115));
                 C2D_DrawRectSolid(fminf(mx, x1), y1 - 0.5f, 0.82f, fabsf(x1 - mx) + 1.0f, 1.0f, C2D_Color32(128, 118, 112, 115));
             }
             for (int i = 0; i < 14; i++) {
+                bool owned = (g_mapsOwnedMask & (1u << REGS[i].aid)) != 0;
+                bool isCur = (REGS[i].aid == curAid);
+                if (!owned && !isCur) continue;
                 float nx = REGS[i].x + g_mapPanX;
                 float ny = REGS[i].y + g_mapPanY;
                 if (nx < 24.0f || nx > TOP_W - 24.0f || ny < 48.0f || ny > 196.0f) continue;
-                bool isCur = (REGS[i].aid == curAid);
                 float bw = isCur ? 44.0f : 38.0f, bh = isCur ? 18.0f : 14.0f;
-                u32 fill = isCur ? C2D_Color32(REGS[i].r, REGS[i].g, REGS[i].b, 250)
+                u32 fill = (isCur && !owned) ? C2D_Color32(REGS[i].r / 3, REGS[i].g / 3, REGS[i].b / 3, 220)
+                         : isCur ? C2D_Color32(REGS[i].r, REGS[i].g, REGS[i].b, 250)
                                  : C2D_Color32(REGS[i].r / 2, REGS[i].g / 2, REGS[i].b / 2, 242);
                 C2D_DrawRectSolid(nx - bw * 0.5f, ny - bh * 0.5f, 0.83f, bw, bh, fill);
                 if (isCur) {
                     C2D_DrawRectSolid(nx - bw * 0.5f, ny - bh * 0.5f, 0.835f, bw, 1.0f, C2D_Color32(255, 248, 226, 255));
-                    float pulse = 0.60f + 0.10f * sinf(g_uiClock * 6.0f);
-                    extra_draw("map_scarab", nx, ny - 13.0f, pulse, 0.87f);
+                    if (hasCompass) {
+                        float pulse = 0.60f + 0.10f * sinf(g_uiClock * 6.0f);
+                        extra_draw("map_scarab", nx, ny - 13.0f, pulse, 0.87f);
+                    }
                 }
-                if (REGS[i].aid == benchAid) ui_draw_sc_z("map_pin", nx + bw * 0.5f - 4.0f, ny - bh * 0.5f, 0.44f, 0.86f);
+                if (g_hasSave && REGS[i].aid == benchAid) ui_draw_sc_z("map_pin", nx + bw * 0.5f - 4.0f, ny - bh * 0.5f, 0.44f, 0.86f);
                 if (REGS[i].aid == cocAid)   C2D_DrawRectSolid(nx - bw * 0.5f + 2.0f, ny - bh * 0.5f - 4.0f, 0.87f, 6.0f, 6.0f, C2D_Color32(240, 245, 255, 245));
                 zh_draw_centered((g_lang == LANG_ZH) ? REGS[i].zh : REGS[i].en, nx, ny - 5.0f, 0.28f,
-                                 isCur ? C2D_Color32(255, 252, 244, 255) : C2D_Color32(228, 220, 214, 225));
+                                 (isCur && owned) ? C2D_Color32(255, 252, 244, 255) : C2D_Color32(228, 220, 214, 225));
             }
             ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 206.0f, 1.80f, 0.84f);
             char mInfo[224];
-            snprintf(mInfo, sizeof mInfo, "%s · %s  |  %s: %s  |  %s: %d",
-                     g_areaTitle[0] ? g_areaTitle : R.id, R.id,
+            snprintf(mInfo, sizeof mInfo, "%s%s · %s  |  %s: %s  |  %s: %d",
+                     g_areaTitle[0] ? g_areaTitle : R.id,
+                     curOwned ? "" : ((g_lang == LANG_ZH) ? " (未购图)" : " (No Map)"),
+                     R.id,
                      (g_lang == LANG_ZH) ? "长椅" : "Bench", g_benchRoom,
                      (g_lang == LANG_ZH) ? "已探索" : "Explored", g_roomsVisited);
             zh_draw_centered(mInfo, TOP_W / 2.0f, 210.0f, 0.34f, C2D_Color32(240, 232, 216, 240));
@@ -6783,9 +6858,11 @@ int main(void) {
                     }
                 }
                 if (down & KEY_A) {
-                    g_bellwayOpen = false;
-                    ss_audio_sfx("bind");
-                    enter_room_gate(BELLWAYS[g_bellwaySel].room, NULL);
+                    if (g_bellwayMask & (1u << g_bellwaySel)) {
+                        g_bellwayOpen = false;
+                        ss_audio_sfx("bind");
+                        enter_room_gate(BELLWAYS[g_bellwaySel].room, NULL);
+                    }
                 }
                 if (down & KEY_B) g_bellwayOpen = false;
             } else if (g_shopOpen) {
@@ -6915,10 +6992,10 @@ int main(void) {
                 } else if (!g_menuOpen) {
                     /* Playable Story Triggers */
                     if (!D.open && g_weakT <= 0.0f) {
-                        if (!strcmp(R.id, "tut_01") && !(g_storyFlags & STORY_TUT01_WEAK) && P.y >= 24.0f && P.x <= 34.0f) {
+                        if (!strcmp(R.id, "tut_01") && !(g_storyFlags & STORY_TUT01_WEAK) && P.onGround && P.y >= 24.0f && P.x <= 34.0f) {
                             g_storyFlags |= STORY_TUT01_WEAK;
                             g_weakMode = 1; g_weakT = 3.5f; g_weakShakeCd = 0.1f; g_shakeT = 0.55f;
-                        } else if (!strcmp(R.id, "tut_03") && !(g_storyFlags & STORY_TUT03_WEAK) && !g_bossDefeated && P.x >= 84.0f) {
+                        } else if (!strcmp(R.id, "tut_03") && !(g_storyFlags & STORY_TUT03_WEAK) && !g_bossDefeated && P.onGround && P.x >= 84.0f) {
                             g_storyFlags |= STORY_TUT03_WEAK;
                             g_weakMode = 1; g_weakT = 3.0f; g_weakShakeCd = 0.1f; g_shakeT = 0.45f;
                         } else if (!strcmp(R.id, "tut_04") && !(g_storyFlags & STORY_TUT04_CHAPEL)) {
@@ -6993,7 +7070,15 @@ int main(void) {
                                     P.x >= g->x0 - 2.0f && P.x <= g->x1 + 2.0f && P.y >= g->y0 - 1.5f && P.y <= g->y1 + 2.0f) {
                                     g_bellwayOpen = true;
                                     g_bellwaySel = 0;
-                                    for (int bi = 0; bi < NUM_BELLWAYS; bi++) if (!strcmp(R.id, BELLWAYS[bi].room)) g_bellwaySel = bi;
+                                    bool matched = false;
+                                    for (int bi = 0; bi < NUM_BELLWAYS; bi++) {
+                                        if (!strcmp(R.id, BELLWAYS[bi].room)) { g_bellwaySel = bi; matched = true; break; }
+                                    }
+                                    if (!matched && g_bellwayMask) {
+                                        for (int bi = 0; bi < NUM_BELLWAYS; bi++) {
+                                            if (g_bellwayMask & (1u << bi)) { g_bellwaySel = bi; break; }
+                                        }
+                                    }
                                     acted = true;
                                     break;
                                 }
