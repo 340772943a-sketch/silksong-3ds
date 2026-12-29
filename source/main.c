@@ -126,7 +126,12 @@ static float g_hitstopT = 0.0f;
 static float g_currencyT = 0.0f;
 static float g_gateCd = 0.0f;
 static bool  g_menuOpen = false;
+static int   g_menuTab = 1;       /* 0 = Inventory, 1 = Crests & Tools, 2 = World Map */
 static int   g_toolSel = 0;
+static int   g_invSel = 0;        /* 0..8 on Inventory tab */
+static float g_mapPanX = 0.0f, g_mapPanY = 0.0f;
+static char  g_visitedRooms[64][24];
+static int   g_roomsVisited = 0;
 
 static inline float stereo_dx(float F) {
     if (g_stereo == 0.0f) return 0.0f;
@@ -178,9 +183,10 @@ static u32 g_binds[ACT_COUNT] = {
 };
 
 static bool g_pauseOpen  = false;
-static int  g_pausePage  = 0;   /* 0 = Main Pause & Settings, 1 = Key Bindings */
-static int  g_pauseSel   = 0;   /* 0..5 on page 0 */
-static int  g_bindSel    = 0;   /* 0..7 on page 1 */
+static int  g_pausePage  = 0;   /* 0 = Original Pause Menu, 1 = Options, 2 = Key Bindings */
+static int  g_pauseSel   = 0;   /* 0..2 on page 0 */
+static int  g_optSel     = 0;   /* 0..4 on page 1 */
+static int  g_bindSel    = 0;   /* 0..7 on page 2 */
 static bool g_rebindWait = false;
 
 static const char *key_btn_name(u32 mask) {
@@ -464,6 +470,21 @@ static float g_tutStartX = 0.0f;
 static float g_wakeT = 0.0f;      /* >0 during tut_01 Tutorial Intro Cutscene (0..3.2s) */
 static bool  g_wakeNeedleSfx = false;
 static bool  g_wakePending = false;
+
+/* Playable Story Sequence Bitflags & State */
+#define STORY_TUT01_WEAK     (1u << 0)
+#define STORY_TUT03_WEAK     (1u << 1)
+#define STORY_TUT04_CHAPEL   (1u << 2)
+#define STORY_BONETOWN_WEAK  (1u << 3)
+#define STORY_BELLTOWN_HAUNT (1u << 4)
+#define STORY_CITADEL_ARRIVE (1u << 5)
+
+static u32   g_storyFlags = 0;
+static float g_weakT = 0.0f;      /* >0: Hornet staggered/weak but playable */
+static float g_weakShakeCd = 0.0f;
+static int   g_weakMode = 0;      /* 0=none, 1=short tremor, 2=bonetown weak walk */
+static float g_faintT = 0.0f;     /* >0: bonetown collapse -> fade -> Chapel Maid wakeup */
+static int   g_storyDlgStage = 0; /* 1..3 chains BB_CARETAKER_MEET_1..3 */
 
 static bool spr_load(SpriteSet *s, const char *path) {
     memset(s, 0, sizeof *s);
@@ -1646,30 +1667,53 @@ static int   g_lastAreaId = -1;
 static float g_areaBannerT = 0.0f;
 static char  g_areaTitle[64] = "";
 
+static int room_region_id(const char *id) {
+    if (!id) return 0;
+    if (!strcmp(id, "bonetown"))         return 1;
+    if (!strncmp(id, "mosstown", 8))     return 2;
+    if (!strncmp(id, "bone", 4))         return 3;
+    if (!strncmp(id, "dock", 4))         return 4;
+    if (!strncmp(id, "grey", 4))         return 5;
+    if (!strncmp(id, "shell", 5))        return 6;
+    if (!strncmp(id, "bell", 4))         return 7;
+    if (!strncmp(id, "song_", 5) || !strncmp(id, "cog_", 4) || !strncmp(id, "library_", 8) || !strncmp(id, "cradle_", 7) || !strncmp(id, "ward_", 5))
+                                         return 8;
+    if (!strncmp(id, "coral", 5))        return 9;
+    if (!strncmp(id, "abyss", 5))        return 10;
+    if (!strncmp(id, "bay_", 4))         return 11;
+    if (!strncmp(id, "ant_", 4))         return 12;
+    if (!strncmp(id, "peak_", 5))        return 13;
+    if (!strncmp(id, "swamp", 5) || !strncmp(id, "dust", 4))
+                                         return 14;
+    if (!strncmp(id, "slab_", 5))        return 15;
+    if (!strncmp(id, "tut_", 4))         return 0;
+    return 0;
+}
+
+static bool room_was_visited(const char *id) {
+    for (int i = 0; i < g_roomsVisited; i++) {
+        if (!strcmp(g_visitedRooms[i], id)) return true;
+    }
+    return false;
+}
+
+static void visit_room(const char *id) {
+    if (!id || !id[0]) return;
+    if (room_was_visited(id)) return;
+    if (g_roomsVisited < 64) {
+        snprintf(g_visitedRooms[g_roomsVisited], sizeof g_visitedRooms[0], "%s", id);
+        g_roomsVisited++;
+    }
+}
+
 static void trigger_area_banner(const char *id) {
-    int aid = 0;
-    const char *zh = "苔穴", *en = "MOSS GROTTO", *es = "GRUTA MUSGOSA";
-    if (!strcmp(id, "bonetown"))         { aid = 1;  zh = "骨底镇";   en = "BONE BOTTOM";    es = "FONDO ÓSEO"; }
-    else if (!strncmp(id, "mosstown", 8)){ aid = 2;  zh = "苔藓乡";   en = "MOSSLANDS";      es = "TIERRAS MUSGOSAS"; }
-    else if (!strncmp(id, "bone", 4))    { aid = 3;  zh = "髓骨洞窟"; en = "THE MARROW";     es = "LA MÉDULA"; }
-    else if (!strncmp(id, "dock", 4))    { aid = 4;  zh = "深坞";     en = "DEEP DOCKS";     es = "MUELLES PROFUNDOS"; }
-    else if (!strncmp(id, "grey", 4))    { aid = 5;  zh = "灰沼";     en = "GREYMOOR";       es = "PÁRAMO GRIS"; }
-    else if (!strncmp(id, "shell", 5))   { aid = 6;  zh = "甲木林";   en = "SHELLWOOD";      es = "BOSQUE CORAZA"; }
-    else if (!strncmp(id, "bell", 4))    { aid = 7;  zh = "钟心镇";   en = "BELLHART";       es = "CAMPANILLA"; }
-    else if (!strncmp(id, "song_", 5) || !strncmp(id, "cog_", 4) || !strncmp(id, "library_", 8) || !strncmp(id, "cradle_", 7) || !strncmp(id, "ward_", 5))
-                                         { aid = 8;  zh = "圣堡";     en = "THE CITADEL";    es = "LA CIUDADELA"; }
-    else if (!strncmp(id, "coral", 5))   { aid = 9;  zh = "珊瑚峡谷"; en = "CORAL GORGE";    es = "CAÑÓN CORAL"; }
-    else if (!strncmp(id, "abyss", 5))   { aid = 10; zh = "深渊";     en = "THE ABYSS";      es = "EL ABISMO"; }
-    else if (!strncmp(id, "bay_", 4))    { aid = 11; zh = "纺络海湾"; en = "PHARLOOM BAY";   es = "BAHÍA PHARLOOM"; }
-    else if (!strncmp(id, "ant_", 4))    { aid = 12; zh = "猎手行军"; en = "HUNTER'S MARCH"; es = "MARCHA CAZADORA"; }
-    else if (!strncmp(id, "peak_", 5))   { aid = 13; zh = "费伊山";   en = "MOUNT FAY";      es = "MONTE FAY"; }
-    else if (!strncmp(id, "swamp", 5) || !strncmp(id, "dust", 4))
-                                         { aid = 14; zh = "罪途";     en = "SINNER'S ROAD";  es = "SENDA PECADORA"; }
-    else if (!strncmp(id, "slab_", 5))   { aid = 15; zh = "石板狱";   en = "THE SLAB";       es = "LA LOSA"; }
-    else if (!strncmp(id, "tut_", 4))    { aid = 0;  zh = "苔穴";     en = "MOSS GROTTO";    es = "GRUTA MUSGOSA"; }
+    int aid = room_region_id(id);
+    static const char *AZH[16] = { "苔穴", "骨底镇", "苔藓乡", "髓骨洞窟", "深坞", "灰沼", "甲木林", "钟心镇", "圣堡", "珊瑚峡谷", "深渊", "纺络海湾", "猎手行军", "费伊山", "罪途", "石板狱" };
+    static const char *AEN[16] = { "MOSS GROTTO", "BONE BOTTOM", "MOSSLANDS", "THE MARROW", "DEEP DOCKS", "GREYMOOR", "SHELLWOOD", "BELLHART", "THE CITADEL", "CORAL GORGE", "THE ABYSS", "PHARLOOM BAY", "HUNTER'S MARCH", "MOUNT FAY", "SINNER'S ROAD", "THE SLAB" };
+    static const char *AES[16] = { "GRUTA MUSGOSA", "FONDO ÓSEO", "TIERRAS MUSGOSAS", "LA MÉDULA", "MUELLES PROFUNDOS", "PÁRAMO GRIS", "BOSQUE CORAZA", "CAMPANILLA", "LA CIUDADELA", "CAÑÓN CORAL", "EL ABISMO", "BAHÍA PHARLOOM", "MARCHA CAZADORA", "MONTE FAY", "SENDA PECADORA", "LA LOSA" };
     if (aid != g_lastAreaId) {
         g_lastAreaId = aid;
-        const char *txt = (g_lang == LANG_ZH) ? zh : (g_lang == LANG_ES ? es : en);
+        const char *txt = (g_lang == LANG_ZH) ? AZH[aid] : (g_lang == LANG_ES ? AES[aid] : AEN[aid]);
         snprintf(g_areaTitle, sizeof g_areaTitle, "%s", txt);
         g_areaBannerT = 3.4f;
     }
@@ -1679,6 +1723,7 @@ static bool hit_box(float cx, float cy, float hw, float hh);
 
 static void enter_room_gate(const char *id, const char *entryGate) {
     if (!room_load(&R, id)) return;
+    visit_room(id);
     trigger_area_banner(id);
     float sx = R.spawnx, sy = R.spawny;
     int newFacing = P.facing ? P.facing : 1;
@@ -1736,6 +1781,7 @@ static void enter_room_gate(const char *id, const char *entryGate) {
 static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     if (useSpawn) { enter_room_gate(id, NULL); return; }
     if (!room_load(&R, id)) return;
+    visit_room(id);
     trigger_area_banner(id);
     P.x = sx; P.y = sy + 0.3f;
     P.vx = P.vy = 0; P.onGround = P.onWall = P.jumping = P.hardLanding = false;
@@ -1801,6 +1847,11 @@ static void player_init_new_game(void) {
     g_bellwayMask = 0;
     g_nCollectedLog = 0;
     memset(g_collectedLog, 0, sizeof g_collectedLog);
+    g_storyFlags = 0;
+    g_weakT = 0.0f; g_weakShakeCd = 0.0f; g_weakMode = 0;
+    g_faintT = 0.0f; g_storyDlgStage = 0;
+    g_roomsVisited = 0; memset(g_visitedRooms, 0, sizeof g_visitedRooms);
+    visit_room("tut_01");
     g_cocoonActive = false;
     g_cocoonRoom[0] = 0;
     g_cocoonX = 0; g_cocoonY = 0; g_cocoonRosaries = 0;
@@ -2156,6 +2207,13 @@ static bool save_bench_load(void) {
                     }
                 }
             }
+            {
+                char sline[64];
+                unsigned sf = 0;
+                while (fgets(sline, sizeof sline, f)) {
+                    if (sscanf(sline, "STORY %u", &sf) == 1) { g_storyFlags = (u32)sf; break; }
+                }
+            }
         }
         g_hasSave = true;
     }
@@ -2193,6 +2251,7 @@ static void save_bench_store(const char *room, float bx, float by) {
         for (int ci = 0; ci < g_nCollectedLog; ci++) {
             fprintf(f, "%s %s %d %d\n", g_collectedLog[ci].room, g_collectedLog[ci].kind, g_collectedLog[ci].rx, g_collectedLog[ci].ry);
         }
+        fprintf(f, "STORY %u\n", g_storyFlags);
         fclose(f);
         g_hasSave = true;
         g_saveIconT = 2.0f;
@@ -3348,6 +3407,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
     }
     float baseRun = (P.hasSprint && P.sprintT >= 0.35f) ? SS_QUICKENING_RUN_SPEED : SS_RUN_SPEED;
     if (P.inWater) speedMul *= 0.72f * CRESTS[g_crest].waterSpeedMul;
+    if (g_weakT > 0.0f) { speedMul *= 0.46f; jumpMul *= 0.58f; }
     P.effRun = baseRun * speedMul;
     P.effJump = SS_JUMP_SPEED * jumpMul;
     P.effDashCd = SS_DASH_COOLDOWN * dashCdMul;
@@ -4117,6 +4177,17 @@ static void ui_draw_sc_z(const char *name, float cx, float cy, float sc, float z
     C2D_DrawImageAt(f->img, floorf(cx + f->ox * sc), floorf(cy + f->oy * sc), z, NULL, sc, sc);
 }
 
+static void ui_draw_sc_z_flip(const char *name, float cx, float cy, float sc, float z, bool flipX) {
+    if (!flipX) { ui_draw_sc_z(name, cx, cy, sc, z); return; }
+    int fi = spr_named(&S_UI, name);
+    if (fi < 0) return;
+    const Frame *f = &S_UI.frames[fi];
+    Tex3DS_SubTexture ms = f->sub;
+    float tl = ms.left; ms.left = ms.right; ms.right = tl;
+    C2D_Image mi = { f->img.tex, &ms };
+    C2D_DrawImageAt(mi, floorf(cx - (f->ox + f->w) * sc), floorf(cy + f->oy * sc), z, NULL, sc, sc);
+}
+
 static void ui_draw_sc(const char *name, float cx, float cy, float sc) {
     ui_draw_sc_z(name, cx, cy, sc, 0.7f);
 }
@@ -4403,6 +4474,126 @@ static void draw_drops(float cx, float cy) {
             float fy = (cy - ff->y) * PPU + TOP_H / 2.0f;
             collect_draw_idx(fi, fx, fy, 0.90f, 0.58f);
         }
+    }
+}
+
+static void draw_pause_overlay(void) {
+    u8 bgA = (g_mode == GM_TITLE) ? 215 : 178;
+    C2D_DrawRectSolid(0, 0, 0.86f, TOP_W, TOP_H, C2D_Color32(5, 4, 8, bgA));
+    ui_draw_sc_z("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.45f, 0.87f);
+
+    static const char *FS_ZH[5] = { "85% 小", "100% 默认", "115% 中大", "130% 大", "145% 特大" };
+    static const char *FS_EN[5] = { "85% Small", "100% Normal", "115% Med-Large", "130% Large", "145% X-Large" };
+    static const char *FS_ES[5] = { "85% Pequeño", "100% Normal", "115% Mediano", "130% Grande", "145% Muy grande" };
+    const char *fsLabel = (g_lang == LANG_ZH) ? FS_ZH[g_fontSizeIdx] : (g_lang == LANG_ES ? FS_ES[g_fontSizeIdx] : FS_EN[g_fontSizeIdx]);
+
+    if (g_pausePage == 0) {
+        /* Authentic minimalist Hollow Knight: Silksong pause menu */
+        extra_draw("spool_fleur", TOP_W / 2.0f, 45.0f, 0.68f, 0.88f);
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 68.0f, 1.55f, 0.88f);
+
+        const char *c0 = ss_tr("MainMenu", "PAUSE_CONTINUE");
+        const char *c1 = ss_tr("MainMenu", "PAUSE_OPTIONS");
+        const char *c2 = ss_tr("MainMenu", "PAUSE_MAIN");
+        if (!c0 || !c0[0]) c0 = (g_lang == LANG_ZH) ? "继续" : (g_lang == LANG_ES ? "Continuar" : "Continue");
+        if (!c1 || !c1[0]) c1 = (g_lang == LANG_ZH) ? "选项" : (g_lang == LANG_ES ? "Opciones" : "Options");
+        if (!c2 || !c2[0]) c2 = (g_lang == LANG_ZH) ? "退出至菜单" : (g_lang == LANG_ES ? "Salir al menú" : "Quit to Menu");
+        const char *rows[3] = { c0, c1, c2 };
+
+        for (int i = 0; i < 3; i++) {
+            float y = 86.0f + i * 28.0f;
+            bool sel = (i == g_pauseSel);
+            if (sel) {
+                float p = 0.56f + 0.05f * sinf(g_uiClock * 6.5f);
+                float drift = 2.0f * sinf(g_uiClock * 4.5f);
+                ui_draw_sc_z("inv_cursor", TOP_W / 2.0f - 68.0f - drift, y + 8.0f, p, 0.89f);
+                ui_draw_sc_z_flip("inv_cursor", TOP_W / 2.0f + 68.0f + drift, y + 8.0f, p, 0.89f, true);
+            }
+            zh_draw_centered(rows[i], TOP_W / 2.0f, y, sel ? 0.56f : 0.50f,
+                             sel ? C2D_Color32(255, 252, 244, 255) : C2D_Color32(182, 176, 184, 215));
+        }
+
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 174.0f, 1.55f, 0.88f);
+        const char *ft = (g_lang == LANG_ZH) ? "A 确认 · B/START 继续"
+                       : (g_lang == LANG_ES ? "A OK · B/START Continuar" : "A Confirm · B/START Resume");
+        zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 26.0f, 0.36f, C2D_Color32(205, 196, 200, 205));
+    } else if (g_pausePage == 1) {
+        /* Options / Settings */
+        const char *title = ss_tr("MainMenu", "MAIN_OPTIONS");
+        if (!title || !title[0]) title = (g_lang == LANG_ZH) ? "选项" : (g_lang == LANG_ES ? "Opciones" : "Options");
+        zh_draw_centered(title, TOP_W / 2.0f, 16.0f, 0.62f, C2D_Color32(255, 246, 232, 255));
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 40.0f, 1.65f, 0.88f);
+
+        char langRow[80], fontRow[80];
+        if (g_lang == LANG_ZH) {
+            snprintf(langRow, sizeof langRow, "语言：◀ %s ▶", ss_lang_name(g_lang));
+            snprintf(fontRow, sizeof fontRow, "字号：◀ %s ▶", fsLabel);
+        } else if (g_lang == LANG_ES) {
+            snprintf(langRow, sizeof langRow, "Idioma: ◀ %s ▶", ss_lang_name(g_lang));
+            snprintf(fontRow, sizeof fontRow, "Fuente: ◀ %s ▶", fsLabel);
+        } else {
+            snprintf(langRow, sizeof langRow, "Language: ◀ %s ▶", ss_lang_name(g_lang));
+            snprintf(fontRow, sizeof fontRow, "Font Size: ◀ %s ▶", fsLabel);
+        }
+        const char *rows[5];
+        rows[0] = langRow;
+        rows[1] = fontRow;
+        rows[2] = (g_lang == LANG_ZH) ? "键位设置" : (g_lang == LANG_ES ? "Controles" : "Key Bindings");
+        rows[3] = (g_lang == LANG_ZH) ? "章节选择" : (g_lang == LANG_ES ? "Capítulos" : "Chapters");
+        rows[4] = (g_lang == LANG_ZH) ? "返回"     : (g_lang == LANG_ES ? "Volver"    : "Back");
+
+        for (int i = 0; i < 5; i++) {
+            float y = 56.0f + i * 28.0f;
+            bool sel = (i == g_optSel);
+            if (sel) {
+                float p = 0.56f + 0.05f * sinf(g_uiClock * 6.5f);
+                ui_draw_sc_z("inv_cursor", 68.0f, y + 8.0f, p, 0.89f);
+                ui_draw_sc_z_flip("inv_cursor", TOP_W - 68.0f, y + 8.0f, p, 0.89f, true);
+            }
+            zh_draw_centered(rows[i], TOP_W / 2.0f, y, sel ? 0.50f : 0.46f,
+                             sel ? C2D_Color32(255, 252, 244, 255) : C2D_Color32(188, 182, 192, 218));
+        }
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 30.0f, 1.65f, 0.88f);
+        const char *ft = (g_lang == LANG_ZH) ? "↑/↓ 选择 · ◀/▶ 调整 · A 确认 · B 返回"
+                       : (g_lang == LANG_ES ? "↑/↓ Elegir · ◀/▶ Ajustar · A OK · B Volver" : "↑/↓ Select · ◀/▶ Adjust · A OK · B Back");
+        zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 24.0f, 0.36f, C2D_Color32(205, 196, 200, 210));
+    } else {
+        /* Key Bindings */
+        const char *title = (g_lang == LANG_ZH) ? "键位设置" : (g_lang == LANG_ES ? "Controles" : "Key Bindings");
+        zh_draw_centered(title, TOP_W / 2.0f, 10.0f, 0.58f, C2D_Color32(255, 246, 232, 255));
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 34.0f, 1.65f, 0.88f);
+
+        static const char *ACT_ZH[ACT_COUNT] = { "跳跃", "攻击 / 蓄力", "缚丝回血", "冲刺 / 疾跑", "灵丝技", "特殊能力", "红工具" };
+        static const char *ACT_EN[ACT_COUNT] = { "Jump", "Attack / Charge", "Bind (Heal)", "Dash / Sprint", "Silk Skill", "Ability", "Red Tool" };
+        static const char *ACT_ES[ACT_COUNT] = { "Saltar", "Atacar / Cargar", "Atar (Curar)", "Impulso", "Habilidad", "Especial", "Herramienta" };
+
+        for (int i = 0; i < ACT_COUNT + 1; i++) {
+            float y = 42.0f + i * 21.0f;
+            bool sel = (i == g_bindSel);
+            if (sel) {
+                C2D_DrawRectSolid(42.0f, y - 1.0f, 0.875f, TOP_W - 84.0f, 18.0f,
+                                  (g_rebindWait && i < ACT_COUNT) ? C2D_Color32(145, 72, 24, 185) : C2D_Color32(95, 24, 34, 145));
+                float p = 0.52f + 0.05f * sinf(g_uiClock * 7.0f);
+                ui_draw_sc_z("inv_cursor", 54.0f, y + 8.0f, p, 0.89f);
+            }
+            if (i < ACT_COUNT) {
+                const char *an = (g_lang == LANG_ZH) ? ACT_ZH[i] : (g_lang == LANG_ES ? ACT_ES[i] : ACT_EN[i]);
+                zh_draw(an, 72.0f, y + 1.0f, 0.42f, sel ? C2D_Color32(255, 250, 240, 255) : C2D_Color32(200, 194, 205, 225));
+                char kb[32];
+                if (g_rebindWait && sel) snprintf(kb, sizeof kb, "[ ... ]");
+                else snprintf(kb, sizeof kb, "◀  [%s]  ▶", key_btn_name(g_binds[i]));
+                zh_draw(kb, TOP_W - 142.0f, y + 1.0f, 0.42f,
+                        (g_rebindWait && sel) ? C2D_Color32(255, 220, 120, 255) : (sel ? C2D_Color32(255, 244, 205, 255) : C2D_Color32(220, 212, 196, 225)));
+            } else {
+                const char *rst = (g_lang == LANG_ZH) ? "恢复默认键位" : (g_lang == LANG_ES ? "Restablecer controles" : "Reset to Defaults");
+                zh_draw_centered(rst, TOP_W / 2.0f, y + 1.0f, 0.42f, sel ? C2D_Color32(255, 232, 190, 255) : C2D_Color32(195, 185, 185, 220));
+            }
+        }
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 28.0f, 1.65f, 0.88f);
+        const char *ft = g_rebindWait
+            ? ((g_lang == LANG_ZH) ? "请按下新按键 (START 取消 · 冲突自动互换)" : (g_lang == LANG_ES ? "Pulsa tecla nueva (START cancelar)" : "Press new button (START cancel · auto-swap)"))
+            : ((g_lang == LANG_ZH) ? "A 录入 · ◀/▶ 切换 · B 返回 (自动互换冲突键)" : (g_lang == LANG_ES ? "A Asignar · ◀/▶ Cambiar · B Volver" : "A Rebind · ◀/▶ Cycle · B Back (auto-swap)"));
+        zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 22.0f, 0.34f, C2D_Color32(205, 196, 200, 210));
     }
 }
 
@@ -4932,64 +5123,239 @@ static void draw_top(void) {
         ui_draw_sc("inv_divider", TOP_W - 102.0f + hdx, TOP_H - 22.0f, 0.90f);
     }
 
-    // SELECT overlay: 100% Authentic Silksong Crest & Tool UI (ZERO hand-drawn boxes!)
+    // SELECT overlay: Authentic 3-tab Silksong Menu (Left=Inventory, Center=Crests/Tools, Right=World Map)
     if (g_menuOpen) {
-        C2D_DrawRectSolid(0, 0, 0.80f, TOP_W, TOP_H, C2D_Color32(6, 4, 8, 228));
-        ui_draw_sc("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.45f);
-        // Official top category icons (Crest active, Inventory & Map dimmed)
-        ui_draw_sc("tab_crest", TOP_W / 2.0f, 14, 0.65f);
-        ui_draw_sc("tab_inv",   TOP_W / 2.0f - 36, 14, 0.48f);
-        ui_draw_sc("tab_map",   TOP_W / 2.0f + 36, 14, 0.48f);
+        C2D_DrawRectSolid(0, 0, 0.80f, TOP_W, TOP_H, C2D_Color32(6, 4, 9, 232));
+        ui_draw_sc("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.48f);
 
-        // Authentic 8-Crest visual selector row using official crest_0..4 (tinted for 5..7) + inv_backboard + inv_cursor
-        for (int c = 0; c < NUM_CRESTS; c++) {
-            float cxp = 24.0f + c * 33.0f;
-            float cyp = 48.0f;
-            bool sel = (c == g_crest);
-            if (sel) ui_draw_sc("inv_backboard", cxp, cyp, 0.54f);
-            else     ui_draw_sc("tool_socket",   cxp, cyp, 0.58f);
-            char cn[16]; snprintf(cn, sizeof cn, "crest_%d", c % 5);
-            int cfi = spr_named(&S_UI, cn);
-            if (cfi >= 0) {
-                const Frame *cf = &S_UI.frames[cfi];
-                float csc = sel ? 0.60f : 0.42f;
-                C2D_ImageTint ct;
-                const C2D_ImageTint *useCt = NULL;
-                if (c == 5) { C2D_PlainImageTint(&ct, C2D_Color32(255, 200, 120, 255), 0.45f); useCt = &ct; }
-                else if (c == 6) { C2D_PlainImageTint(&ct, C2D_Color32(210, 170, 255, 255), 0.45f); useCt = &ct; }
-                else if (c == 7) { C2D_PlainImageTint(&ct, C2D_Color32(120, 235, 225, 255), 0.45f); useCt = &ct; }
-                C2D_DrawImageAt(cf->img, floorf(cxp + cf->ox * csc), floorf(cyp + cf->oy * csc), 0.85f, useCt, csc, csc);
-            }
-            if (sel) {
-                float p = 0.52f + 0.06f * sinf(g_uiClock * 7.0f);
-                ui_draw_sc("inv_cursor", cxp, cyp + 22.0f, p);
-            }
+        // Shared Top Tab Bar (L / R switch between Inventory, Crests, Map)
+        static const char *TAB_ICON[3] = { "tab_inv", "tab_crest", "tab_map" };
+        static const char *TAB_ZH[3]   = { "物品", "纹章", "地图" };
+        static const char *TAB_EN[3]   = { "Inventory", "Crests", "Map" };
+        static const char *TAB_ES[3]   = { "Inventario", "Emblemas", "Mapa" };
+        zh_draw("◀ L", 112.0f, 8.0f, 0.38f, C2D_Color32(195, 185, 188, 210));
+        zh_draw("R ▶", TOP_W - 134.0f, 8.0f, 0.38f, C2D_Color32(195, 185, 188, 210));
+        for (int t = 0; t < 3; t++) {
+            float tx = TOP_W / 2.0f + (t - 1) * 44.0f;
+            bool act = (t == g_menuTab);
+            ui_draw_sc_z(TAB_ICON[t], tx, 14.0f, act ? 0.68f : 0.44f, 0.85f);
+            if (act) C2D_DrawRectSolid(tx - 16.0f, 26.0f, 0.86f, 32.0f, 1.5f, C2D_Color32(255, 244, 218, 240));
         }
-        // Active Crest name + bonus + Silk Spool reserve readout on right
-        zh_draw(CRESTS[g_crest].name,  286, 26, 0.58f, C2D_Color32(255, 242, 230, 255));
-        zh_draw(CRESTS[g_crest].bonus, 286, 45, 0.42f, C2D_Color32(235, 180, 165, 235));
-        char sinfo[64];
-        snprintf(sinfo, sizeof sinfo, "丝线: %d/%d  针伤: %d", P.silk, P.silkMax, P.nailDamage);
-        zh_draw(sinfo, 286, 62, 0.42f, C2D_Color32(235, 238, 250, 240));
-        ui_draw_sc("inv_needle",     370, 82, 0.64f);
-        ui_draw_sc("inv_spell_core", 336, 82, 0.64f);
-        ui_draw_sc("inv_divider", TOP_W / 2.0f, 94, 1.80f);
+        const char *tabName = (g_lang == LANG_ZH) ? TAB_ZH[g_menuTab] : (g_lang == LANG_ES ? TAB_ES[g_menuTab] : TAB_EN[g_menuTab]);
+        zh_draw_centered(tabName, TOP_W / 2.0f, 28.0f, 0.36f, C2D_Color32(248, 236, 214, 235));
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 40.0f, 1.80f, 0.84f);
 
-        // Official Tool sockets & rings (unowned tools shown dimmed)
-        static const char *TOOL_ICONS[NUM_TOOLS] = { "tool_dash", "tool_cloak", "tool_sling", "tool_mask", "tool_brew", "tool_compass" };
-        for (int i = 0; i < NUM_TOOLS; i++) {
-            float y = 102 + i * 21;
-            bool owned = tool_is_owned(i);
-            if (i == g_toolSel) ui_draw_sc("inv_cursor", 24, y + 10, 0.75f);
-            ui_draw_sc((owned && TOOLS[i].equipped) ? "tool_ring" : "tool_socket", 42, y + 10, 0.86f);
-            if (owned) ui_draw_sc(TOOL_ICONS[i], 42, y + 10, TOOLS[i].equipped ? 0.78f : 0.62f);
-            char line[144];
-            if (owned) snprintf(line, sizeof line, "%s  ·  %s", TOOLS[i].name, TOOLS[i].desc);
-            else snprintf(line, sizeof line, "%s  (%s)", TOOLS[i].name, (g_lang == LANG_ZH) ? "未获得" : (g_lang == LANG_ES ? "Bloqueado" : "Locked"));
-            zh_draw(line, 62, y + 1, 0.54f,
-                    !owned ? C2D_Color32(110, 105, 115, 175)
-                           : (TOOLS[i].equipped ? C2D_Color32(255, 250, 245, 255) : C2D_Color32(175, 170, 180, 215)));
-            ui_draw_sc((owned && TOOLS[i].equipped) ? "charm_cost" : "charm_cost_empty", TOP_W - 30, y + 10, 0.85f);
+        if (g_menuTab == 0) {
+            /* ---------- TAB 0: INVENTORY (Items / Vitals / Silk Skills / Abilities) ---------- */
+            C2D_DrawRectSolid(190.0f, 44.0f, 0.82f, 1.0f, 160.0f, C2D_Color32(170, 152, 140, 95));
+
+            // Left Column: Needle, Vitals, Currencies & Cloak Abilities
+            ui_draw_sc_z("inv_needle", 28.0f, 58.0f, 0.44f, 0.85f);
+            char nBuf[48];
+            if (g_lang == LANG_ZH)      snprintf(nBuf, sizeof nBuf, "织针 · 伤害 %d", P.nailDamage);
+            else if (g_lang == LANG_ES) snprintf(nBuf, sizeof nBuf, "Aguja · Daño %d", P.nailDamage);
+            else                        snprintf(nBuf, sizeof nBuf, "Needle · DMG %d", P.nailDamage);
+            zh_draw(nBuf, 48.0f, 50.0f, 0.44f, C2D_Color32(255, 246, 232, 255));
+
+            extra_draw("mask_upg", 28.0f, 80.0f, 0.24f, 0.85f);
+            char hBuf[48];
+            snprintf(hBuf, sizeof hBuf, "HP %d/%d  (%s %d/4)", P.hp, P.maxHp, (g_lang == LANG_ZH) ? "碎片" : "Shards", P.maskShards);
+            zh_draw(hBuf, 48.0f, 73.0f, 0.38f, C2D_Color32(242, 234, 236, 240));
+
+            ui_draw_sc_z("inv_spell_core", 28.0f, 100.0f, 0.34f, 0.85f);
+            char sBuf[48];
+            snprintf(sBuf, sizeof sBuf, "%s %d/%d  (%d/2)", (g_lang == LANG_ZH) ? "灵丝" : "Silk", P.silk, P.silkMax, P.spoolFragments);
+            zh_draw(sBuf, 48.0f, 93.0f, 0.38f, C2D_Color32(236, 240, 255, 240));
+
+            ui_draw_sc_z("inv_rosary", 28.0f, 121.0f, 0.48f, 0.85f);
+            char cBuf[48]; snprintf(cBuf, sizeof cBuf, "%d", P.rosaries);
+            zh_draw(cBuf, 46.0f, 114.0f, 0.42f, C2D_Color32(255, 224, 178, 250));
+            ui_draw_sc_z("inv_shard", 114.0f, 121.0f, 0.48f, 0.85f);
+            snprintf(cBuf, sizeof cBuf, "%d", P.shards);
+            zh_draw(cBuf, 132.0f, 114.0f, 0.42f, C2D_Color32(220, 226, 238, 240));
+
+            ui_draw_sc_z("inv_divider", 102.0f, 136.0f, 0.85f, 0.84f);
+            ui_draw_sc_z("tool_cloak", 28.0f, 151.0f, 0.44f, 0.85f);
+            zh_draw((g_lang == LANG_ZH) ? "已习得能力" : (g_lang == LANG_ES ? "Habilidades" : "Core Abilities"),
+                    44.0f, 144.0f, 0.38f, C2D_Color32(248, 228, 198, 245));
+
+            struct { bool has; const char *zh, *en; } AB[9] = {
+                { P.hasDash,        "冲刺", "Dash" },
+                { P.hasBrolly,      "滑翔", "Glide" },
+                { P.hasWalljump,    "攀墙", "Cling" },
+                { P.hasDoubleJump,  "二段", "D.Jump" },
+                { P.hasChargeSlash, "蓄力", "Charge" },
+                { P.hasSuperJump,   "腾跃", "S.Jump" },
+                { P.hasHarpoonDash, "爪线", "Harpoon" },
+                { P.hasNeedolin,    "琴音", "Needolin" },
+                { P.hasQuill,       "羽笔", "Quill" },
+            };
+            for (int a = 0; a < 9; a++) {
+                float ax = 18.0f + (a % 3) * 56.0f;
+                float ay = 162.0f + (a / 3) * 14.0f;
+                zh_draw((g_lang == LANG_ZH) ? AB[a].zh : AB[a].en, ax, ay, 0.34f,
+                        AB[a].has ? C2D_Color32(255, 244, 212, 248) : C2D_Color32(98, 92, 108, 165));
+            }
+
+            // Right Column: 6 Silk Skills + 3 Key Collectibles (selectable 0..8)
+            static const char *SK_ZH[6] = { "丝之矛", "丝线风暴", "十字缝合", "锐镖", "符文之怒", "苍白之钉" };
+            static const char *SK_EN[6] = { "Silkspear", "Thread Storm", "Cross Stitch", "Sharpdart", "Rune Rage", "Pale Nails" };
+            static const char *SK_DESC_ZH[9] = {
+                "消耗灵丝发射高速贯穿丝矛", "围绕自身释放旋转丝线风暴", "摆出架势反击敌方攻击",
+                "向前高速突刺并穿过敌人", "在敌周召唤爆发灵丝符文", "召唤自动追踪的苍白之钉",
+                "收集自苔藓与隐秘处的珍果", "在纺络各地解救的迷途跳蚤", "已开启的钟道快速传送驿站"
+            };
+            static const char *SK_DESC_EN[9] = {
+                "Hurl a piercing needle forward", "Unleash a whirling silk storm", "Parry and counter incoming hits",
+                "Dart rapidly through enemies", "Detonate runes around enemies", "Summon homing pale silk nails",
+                "Sweet berries found across Moss", "Lost fleas rescued in Pharloom", "Unlocked Bellway travel stations"
+            };
+            int bwc = 0; for (int bi = 0; bi < NUM_BELLWAYS; bi++) if (g_bellwayMask & (1u << bi)) bwc++;
+            for (int r = 0; r < 9; r++) {
+                float ry = 46.0f + r * 17.5f;
+                bool sel = (r == g_invSel);
+                if (sel) {
+                    C2D_DrawRectSolid(196.0f, ry - 1.0f, 0.83f, 192.0f, 16.0f, C2D_Color32(92, 26, 36, 155));
+                    ui_draw_sc_z("inv_cursor", 204.0f, ry + 7.0f, 0.42f, 0.86f);
+                }
+                char ln[64];
+                u32 col = C2D_Color32(195, 188, 198, 220);
+                if (r < 6) {
+                    bool own = P.hasSilkSkill[r];
+                    bool eq  = (own && P.activeSilkSkill == r);
+                    const char *sn = (g_lang == LANG_ZH) ? SK_ZH[r] : SK_EN[r];
+                    if (eq)       snprintf(ln, sizeof ln, "%s  [%s]", sn, (g_lang == LANG_ZH) ? "装备" : "EQ");
+                    else if (own) snprintf(ln, sizeof ln, "%s", sn);
+                    else          snprintf(ln, sizeof ln, "%s (%s)", sn, (g_lang == LANG_ZH) ? "未习得" : "Locked");
+                    col = !own ? C2D_Color32(106, 100, 114, 170) : (eq ? C2D_Color32(255, 240, 178, 255) : C2D_Color32(236, 232, 240, 240));
+                } else if (r == 6) {
+                    snprintf(ln, sizeof ln, "%s: %d", (g_lang == LANG_ZH) ? "苔莓" : "Mossberries", g_mossBerries);
+                    col = C2D_Color32(176, 236, 150, 245);
+                } else if (r == 7) {
+                    snprintf(ln, sizeof ln, "%s: %d", (g_lang == LANG_ZH) ? "获救跳蚤" : "Fleas Rescued", g_fleasRescued);
+                    col = C2D_Color32(255, 218, 166, 245);
+                } else {
+                    snprintf(ln, sizeof ln, "%s: %d/%d", (g_lang == LANG_ZH) ? "钟道驿站" : "Bellways", bwc, NUM_BELLWAYS);
+                    col = C2D_Color32(215, 228, 252, 245);
+                }
+                zh_draw(ln, 216.0f, ry + 1.0f, 0.37f, sel ? C2D_Color32(255, 252, 244, 255) : col);
+            }
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 206.0f, 1.80f, 0.84f);
+            zh_draw_centered((g_lang == LANG_ZH) ? SK_DESC_ZH[g_invSel] : SK_DESC_EN[g_invSel], TOP_W / 2.0f, 210.0f, 0.35f, C2D_Color32(232, 220, 200, 235));
+            zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · ↑/↓ 选择 · A 装备灵丝技 · B 关闭" : "L/R Tab · ↑/↓ Select · A Equip Skill · B Close",
+                             TOP_W / 2.0f, 224.0f, 0.32f, C2D_Color32(180, 174, 182, 205));
+        } else if (g_menuTab == 1) {
+            /* ---------- TAB 1: CRESTS & TOOLS (Original Selector) ---------- */
+            for (int c = 0; c < NUM_CRESTS; c++) {
+                float cxp = 24.0f + c * 33.0f;
+                float cyp = 62.0f;
+                bool sel = (c == g_crest);
+                if (sel) ui_draw_sc_z("inv_backboard", cxp, cyp, 0.54f, 0.84f);
+                else     ui_draw_sc_z("tool_socket",   cxp, cyp, 0.58f, 0.84f);
+                char cn[16]; snprintf(cn, sizeof cn, "crest_%d", c % 5);
+                int cfi = spr_named(&S_UI, cn);
+                if (cfi >= 0) {
+                    const Frame *cf = &S_UI.frames[cfi];
+                    float csc = sel ? 0.60f : 0.42f;
+                    C2D_ImageTint ct;
+                    const C2D_ImageTint *useCt = NULL;
+                    if (c == 5) { C2D_PlainImageTint(&ct, C2D_Color32(255, 200, 120, 255), 0.45f); useCt = &ct; }
+                    else if (c == 6) { C2D_PlainImageTint(&ct, C2D_Color32(210, 170, 255, 255), 0.45f); useCt = &ct; }
+                    else if (c == 7) { C2D_PlainImageTint(&ct, C2D_Color32(120, 235, 225, 255), 0.45f); useCt = &ct; }
+                    C2D_DrawImageAt(cf->img, floorf(cxp + cf->ox * csc), floorf(cyp + cf->oy * csc), 0.85f, useCt, csc, csc);
+                }
+                if (sel) {
+                    float p = 0.52f + 0.06f * sinf(g_uiClock * 7.0f);
+                    ui_draw_sc_z("inv_cursor", cxp, cyp + 22.0f, p, 0.86f);
+                }
+            }
+            zh_draw(CRESTS[g_crest].name,  286, 44, 0.52f, C2D_Color32(255, 242, 230, 255));
+            zh_draw(CRESTS[g_crest].bonus, 286, 62, 0.38f, C2D_Color32(235, 180, 165, 235));
+            char sinfo[64];
+            snprintf(sinfo, sizeof sinfo, "丝线: %d/%d  针伤: %d", P.silk, P.silkMax, P.nailDamage);
+            zh_draw(sinfo, 286, 77, 0.38f, C2D_Color32(235, 238, 250, 240));
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 98, 1.80f, 0.84f);
+
+            static const char *TOOL_ICONS[NUM_TOOLS] = { "tool_dash", "tool_cloak", "tool_sling", "tool_mask", "tool_brew", "tool_compass" };
+            for (int i = 0; i < NUM_TOOLS; i++) {
+                float y = 104 + i * 19.5f;
+                bool owned = tool_is_owned(i);
+                if (i == g_toolSel) ui_draw_sc_z("inv_cursor", 24, y + 9, 0.72f, 0.86f);
+                ui_draw_sc_z((owned && TOOLS[i].equipped) ? "tool_ring" : "tool_socket", 42, y + 9, 0.82f, 0.84f);
+                if (owned) ui_draw_sc_z(TOOL_ICONS[i], 42, y + 9, TOOLS[i].equipped ? 0.74f : 0.58f, 0.85f);
+                char line[144];
+                if (owned) snprintf(line, sizeof line, "%s  ·  %s", TOOLS[i].name, TOOLS[i].desc);
+                else snprintf(line, sizeof line, "%s  (%s)", TOOLS[i].name, (g_lang == LANG_ZH) ? "未获得" : (g_lang == LANG_ES ? "Bloqueado" : "Locked"));
+                zh_draw(line, 62, y + 1, 0.48f,
+                        !owned ? C2D_Color32(110, 105, 115, 175)
+                               : (TOOLS[i].equipped ? C2D_Color32(255, 250, 245, 255) : C2D_Color32(175, 170, 180, 215)));
+                ui_draw_sc_z((owned && TOOLS[i].equipped) ? "charm_cost" : "charm_cost_empty", TOP_W - 30, y + 9, 0.82f, 0.85f);
+            }
+            zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · ◀/▶ 纹章 · ↑/↓ 工具 · A 装卸 · B 关闭" : "L/R Tab · ◀/▶ Crest · ↑/↓ Tool · A Toggle · B Close",
+                             TOP_W / 2.0f, 224.0f, 0.32f, C2D_Color32(180, 174, 182, 205));
+        } else {
+            /* ---------- TAB 2: PHARLOOM WORLD MAP ---------- */
+            typedef struct { int aid; float x, y; const char *zh, *en; u8 r, g, b; } MapReg;
+            static const MapReg REGS[14] = {
+                {  0,  76.0f, 166.0f, "苔穴",     "Moss Grotto",    82, 142,  68 },
+                {  1, 134.0f, 152.0f, "骨底镇",   "Bone Bottom",   188, 164, 132 },
+                {  2,  92.0f, 130.0f, "苔藓乡",   "Mosslands",      74, 158,  86 },
+                {  3, 194.0f, 152.0f, "髓骨洞窟", "The Marrow",    186,  92,  76 },
+                {  4, 260.0f, 162.0f, "深坞",     "Deep Docks",    214, 118,  52 },
+                { 12, 250.0f, 132.0f, "猎手行军", "Hunter March",  182,  68,  68 },
+                {  5, 224.0f, 108.0f, "灰沼",     "Greymoor",      114, 128, 144 },
+                {  7, 172.0f, 108.0f, "钟心镇",   "Bellhart",      196, 178, 126 },
+                {  6, 120.0f, 108.0f, "甲木林",   "Shellwood",      96, 148, 112 },
+                {  9,  68.0f,  94.0f, "珊瑚峡谷", "Coral Gorge",   214, 112, 132 },
+                {  8, 172.0f,  66.0f, "圣堡",     "The Citadel",   236, 214, 148 },
+                { 14, 286.0f,  96.0f, "罪途",     "Sinner's Road", 136, 142,  82 },
+                { 13,  84.0f,  62.0f, "费伊山",   "Mount Fay",     154, 198, 232 },
+                { 11, 326.0f, 134.0f, "纺络海湾", "Pharloom Bay",   68, 142, 176 },
+            };
+            static const int EDGES[][2] = {
+                {0,1},{1,2},{1,3},{3,4},{3,5},{3,7},{4,11},{5,7},{5,11},{7,8},{8,6},{8,9},{6,10},{9,10},{10,12},{10,11},{11,13}
+            };
+            int curAid = room_region_id(R.id);
+            int benchAid = room_region_id(g_benchRoom);
+            int cocAid = g_cocoonActive ? room_region_id(g_cocoonRoom) : -1;
+
+            C2D_DrawRectSolid(16.0f, 44.0f, 0.81f, TOP_W - 32.0f, 160.0f, C2D_Color32(10, 9, 14, 190));
+            for (int e = 0; e < (int)(sizeof(EDGES)/sizeof(EDGES[0])); e++) {
+                float x0 = REGS[EDGES[e][0]].x + g_mapPanX, y0 = REGS[EDGES[e][0]].y + g_mapPanY;
+                float x1 = REGS[EDGES[e][1]].x + g_mapPanX, y1 = REGS[EDGES[e][1]].y + g_mapPanY;
+                float mx = (x0 + x1) * 0.5f;
+                C2D_DrawRectSolid(fminf(x0, mx), y0 - 0.5f, 0.82f, fabsf(mx - x0) + 1.0f, 1.0f, C2D_Color32(128, 118, 112, 115));
+                C2D_DrawRectSolid(mx - 0.5f, fminf(y0, y1), 0.82f, 1.0f, fabsf(y1 - y0) + 1.0f, C2D_Color32(128, 118, 112, 115));
+                C2D_DrawRectSolid(fminf(mx, x1), y1 - 0.5f, 0.82f, fabsf(x1 - mx) + 1.0f, 1.0f, C2D_Color32(128, 118, 112, 115));
+            }
+            for (int i = 0; i < 14; i++) {
+                float nx = REGS[i].x + g_mapPanX;
+                float ny = REGS[i].y + g_mapPanY;
+                if (nx < 24.0f || nx > TOP_W - 24.0f || ny < 48.0f || ny > 196.0f) continue;
+                bool isCur = (REGS[i].aid == curAid);
+                float bw = isCur ? 44.0f : 38.0f, bh = isCur ? 18.0f : 14.0f;
+                u32 fill = isCur ? C2D_Color32(REGS[i].r, REGS[i].g, REGS[i].b, 250)
+                                 : C2D_Color32(REGS[i].r / 2, REGS[i].g / 2, REGS[i].b / 2, 242);
+                C2D_DrawRectSolid(nx - bw * 0.5f, ny - bh * 0.5f, 0.83f, bw, bh, fill);
+                if (isCur) {
+                    C2D_DrawRectSolid(nx - bw * 0.5f, ny - bh * 0.5f, 0.835f, bw, 1.0f, C2D_Color32(255, 248, 226, 255));
+                    float pulse = 0.60f + 0.10f * sinf(g_uiClock * 6.0f);
+                    extra_draw("map_scarab", nx, ny - 13.0f, pulse, 0.87f);
+                }
+                if (REGS[i].aid == benchAid) ui_draw_sc_z("map_pin", nx + bw * 0.5f - 4.0f, ny - bh * 0.5f, 0.44f, 0.86f);
+                if (REGS[i].aid == cocAid)   C2D_DrawRectSolid(nx - bw * 0.5f + 2.0f, ny - bh * 0.5f - 4.0f, 0.87f, 6.0f, 6.0f, C2D_Color32(240, 245, 255, 245));
+                zh_draw_centered((g_lang == LANG_ZH) ? REGS[i].zh : REGS[i].en, nx, ny - 5.0f, 0.28f,
+                                 isCur ? C2D_Color32(255, 252, 244, 255) : C2D_Color32(228, 220, 214, 225));
+            }
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 206.0f, 1.80f, 0.84f);
+            char mInfo[112];
+            snprintf(mInfo, sizeof mInfo, "%s · %s  |  %s: %s  |  %s: %d",
+                     g_areaTitle[0] ? g_areaTitle : R.id, R.id,
+                     (g_lang == LANG_ZH) ? "长椅" : "Bench", g_benchRoom,
+                     (g_lang == LANG_ZH) ? "已探索" : "Explored", g_roomsVisited);
+            zh_draw_centered(mInfo, TOP_W / 2.0f, 210.0f, 0.34f, C2D_Color32(240, 232, 216, 240));
+            zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · 方向键平移地图 · A 复位 · B 关闭" : "L/R Tab · D-Pad Pan · A Reset · B Close",
+                             TOP_W / 2.0f, 224.0f, 0.32f, C2D_Color32(180, 174, 182, 205));
         }
     }
     // Bellway Fast Travel Overlay
@@ -5177,92 +5543,31 @@ static void draw_top(void) {
         zh_draw_centered(g_actCardSub, TOP_W / 2.0f, 132.0f, 0.50f, C2D_Color32(220, 212, 198, al));
     }
 
-    // Start Pause & Settings Overlay (Language / Font Size / Key Bindings)
-    if (g_pauseOpen) {
-        C2D_DrawRectSolid(0, 0, 0.86f, TOP_W, TOP_H, C2D_Color32(6, 4, 10, 232));
-        ui_draw_sc_z("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.45f, 0.87f);
-        static const char *FS_ZH[5] = { "85% 小", "100% 默认", "115% 中大", "130% 大", "145% 特大" };
-        static const char *FS_EN[5] = { "85% Small", "100% Normal", "115% Med-Large", "130% Large", "145% X-Large" };
-        static const char *FS_ES[5] = { "85% Pequeño", "100% Normal", "115% Mediano", "130% Grande", "145% Muy grande" };
-        const char *fsLabel = (g_lang == LANG_ZH) ? FS_ZH[g_fontSizeIdx] : (g_lang == LANG_ES ? FS_ES[g_fontSizeIdx] : FS_EN[g_fontSizeIdx]);
-
-        if (g_pausePage == 0) {
-            const char *title = (g_lang == LANG_ZH) ? "暂停 · 设置" : (g_lang == LANG_ES ? "Pausa · Ajustes" : "Paused · Settings");
-            zh_draw_centered(title, TOP_W / 2.0f, 14.0f, 0.62f, C2D_Color32(255, 246, 232, 255));
-            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 38.0f, 1.65f, 0.88f);
-
-            char langRow[80], fontRow[80];
-            if (g_lang == LANG_ZH) {
-                snprintf(langRow, sizeof langRow, "语言：◀ %s ▶", ss_lang_name(g_lang));
-                snprintf(fontRow, sizeof fontRow, "字号：◀ %s ▶", fsLabel);
-            } else if (g_lang == LANG_ES) {
-                snprintf(langRow, sizeof langRow, "Idioma: ◀ %s ▶", ss_lang_name(g_lang));
-                snprintf(fontRow, sizeof fontRow, "Fuente: ◀ %s ▶", fsLabel);
-            } else {
-                snprintf(langRow, sizeof langRow, "Language: ◀ %s ▶", ss_lang_name(g_lang));
-                snprintf(fontRow, sizeof fontRow, "Font Size: ◀ %s ▶", fsLabel);
-            }
-            const char *rows[6];
-            rows[0] = (g_lang == LANG_ZH) ? "继续游戏" : (g_lang == LANG_ES ? "Continuar" : "Resume");
-            rows[1] = langRow;
-            rows[2] = fontRow;
-            rows[3] = (g_lang == LANG_ZH) ? "键位设置" : (g_lang == LANG_ES ? "Controles" : "Key Bindings");
-            rows[4] = (g_lang == LANG_ZH) ? "章节选择" : (g_lang == LANG_ES ? "Capítulos" : "Chapters");
-            rows[5] = (g_lang == LANG_ZH) ? "返回标题" : (g_lang == LANG_ES ? "Volver al título" : "Return to Title");
-
-            for (int i = 0; i < 6; i++) {
-                float y = 48.0f + i * 25.0f;
-                bool sel = (i == g_pauseSel);
-                if (sel) {
-                    C2D_DrawRectSolid(58.0f, y - 2.0f, 0.875f, TOP_W - 116.0f, 21.0f, C2D_Color32(95, 24, 34, 145));
-                    float p = 0.60f + 0.06f * sinf(g_uiClock * 7.0f);
-                    ui_draw_sc_z("inv_cursor", 70.0f, y + 8.0f, p, 0.89f);
-                }
-                zh_draw_centered(rows[i], TOP_W / 2.0f, y, 0.48f,
-                                 sel ? C2D_Color32(255, 250, 240, 255) : C2D_Color32(195, 188, 198, 225));
-            }
-            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 30.0f, 1.65f, 0.88f);
-            const char *ft = (g_lang == LANG_ZH) ? "↑/↓ 选择 · ◀/▶ 调整 · A 确认 · B/START 继续"
-                           : (g_lang == LANG_ES ? "↑/↓ Elegir · ◀/▶ Ajustar · A OK · B/START Volver" : "↑/↓ Select · ◀/▶ Adjust · A OK · B/START Resume");
-            zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 24.0f, 0.36f, C2D_Color32(205, 196, 200, 210));
-        } else {
-            const char *title = (g_lang == LANG_ZH) ? "键位设置" : (g_lang == LANG_ES ? "Controles" : "Key Bindings");
-            zh_draw_centered(title, TOP_W / 2.0f, 10.0f, 0.58f, C2D_Color32(255, 246, 232, 255));
-            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 34.0f, 1.65f, 0.88f);
-
-            static const char *ACT_ZH[ACT_COUNT] = { "跳跃", "攻击 / 蓄力", "缚丝回血", "冲刺 / 疾跑", "灵丝技", "特殊能力", "红工具" };
-            static const char *ACT_EN[ACT_COUNT] = { "Jump", "Attack / Charge", "Bind (Heal)", "Dash / Sprint", "Silk Skill", "Ability", "Red Tool" };
-            static const char *ACT_ES[ACT_COUNT] = { "Saltar", "Atacar / Cargar", "Atar (Curar)", "Impulso", "Habilidad", "Especial", "Herramienta" };
-
-            for (int i = 0; i < ACT_COUNT + 1; i++) {
-                float y = 42.0f + i * 21.0f;
-                bool sel = (i == g_bindSel);
-                if (sel) {
-                    C2D_DrawRectSolid(42.0f, y - 1.0f, 0.875f, TOP_W - 84.0f, 18.0f,
-                                      (g_rebindWait && i < ACT_COUNT) ? C2D_Color32(145, 72, 24, 185) : C2D_Color32(95, 24, 34, 145));
-                    float p = 0.52f + 0.05f * sinf(g_uiClock * 7.0f);
-                    ui_draw_sc_z("inv_cursor", 54.0f, y + 8.0f, p, 0.89f);
-                }
-                if (i < ACT_COUNT) {
-                    const char *an = (g_lang == LANG_ZH) ? ACT_ZH[i] : (g_lang == LANG_ES ? ACT_ES[i] : ACT_EN[i]);
-                    zh_draw(an, 72.0f, y + 1.0f, 0.42f, sel ? C2D_Color32(255, 250, 240, 255) : C2D_Color32(200, 194, 205, 225));
-                    char kb[32];
-                    if (g_rebindWait && sel) snprintf(kb, sizeof kb, "[ ... ]");
-                    else snprintf(kb, sizeof kb, "◀  [%s]  ▶", key_btn_name(g_binds[i]));
-                    zh_draw(kb, TOP_W - 142.0f, y + 1.0f, 0.42f,
-                            (g_rebindWait && sel) ? C2D_Color32(255, 220, 120, 255) : (sel ? C2D_Color32(255, 244, 205, 255) : C2D_Color32(220, 212, 196, 225)));
-                } else {
-                    const char *rst = (g_lang == LANG_ZH) ? "恢复默认键位" : (g_lang == LANG_ES ? "Restablecer controles" : "Reset to Defaults");
-                    zh_draw_centered(rst, TOP_W / 2.0f, y + 1.0f, 0.42f, sel ? C2D_Color32(255, 232, 190, 255) : C2D_Color32(195, 185, 185, 220));
-                }
-            }
-            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 28.0f, 1.65f, 0.88f);
-            const char *ft = g_rebindWait
-                ? ((g_lang == LANG_ZH) ? "请按下新按键 (START 取消 · 冲突自动互换)" : (g_lang == LANG_ES ? "Pulsa tecla nueva (START cancelar)" : "Press new button (START cancel · auto-swap)"))
-                : ((g_lang == LANG_ZH) ? "A 录入 · ◀/▶ 切换 · B 返回 (自动互换冲突键)" : (g_lang == LANG_ES ? "A Asignar · ◀/▶ Cambiar · B Volver" : "A Rebind · ◀/▶ Cycle · B Back (auto-swap)"));
-            zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 22.0f, 0.34f, C2D_Color32(205, 196, 200, 210));
+    // Playable Weakness Vignette & Faint Collapse Fade
+    if (g_weakT > 0.0f) {
+        float pulse = 0.55f + 0.45f * sinf(g_uiClock * 5.0f);
+        u8 va = (u8)(68.0f + 56.0f * pulse);
+        C2D_DrawRectSolid(0, 0, 0.78f, TOP_W, 24, C2D_Color32(18, 8, 22, va));
+        C2D_DrawRectSolid(0, TOP_H - 28, 0.78f, TOP_W, 28, C2D_Color32(18, 8, 22, va));
+        C2D_DrawRectSolid(0, 24, 0.78f, 20, TOP_H - 52, C2D_Color32(18, 8, 22, (u8)(va * 0.7f)));
+        C2D_DrawRectSolid(TOP_W - 20, 24, 0.78f, 20, TOP_H - 52, C2D_Color32(18, 8, 22, (u8)(va * 0.7f)));
+        if (g_weakMode == 2 && !D.open && !g_pauseOpen && !g_menuOpen) {
+            const char *wk = (g_lang == LANG_ZH) ? "大黄蜂感到虚弱……继续向前行走"
+                           : (g_lang == LANG_ES ? "Hornet se siente débil... sigue avanzando"
+                                                : "Hornet feels weak... keep moving forward");
+            zh_draw_centered(wk, TOP_W / 2.0f, TOP_H - 22.0f, 0.38f, C2D_Color32(236, 222, 232, (u8)(165.0f + 75.0f * pulse)));
         }
     }
+    if (g_faintT > 0.0f) {
+        float p = 1.0f - (g_faintT / 1.6f);
+        float a = (p < 0.5f) ? (p * 2.0f) : ((1.0f - p) * 2.0f);
+        if (a < 0.0f) a = 0.0f;
+        if (a > 1.0f) a = 1.0f;
+        C2D_DrawRectSolid(0, 0, 0.94f, TOP_W, TOP_H, C2D_Color32(4, 2, 6, (u8)(a * 255.0f)));
+    }
+
+    // Pause / Options / Key Bindings Overlay
+    if (g_pauseOpen) draw_pause_overlay();
 
     if (g_fadeT > 0) {
         u8 al = (u8)((g_fadeT / 0.30f) * 255.0f);
@@ -5310,16 +5615,13 @@ static void draw_title_screen(void) {
     if (fFleur >= 0) spr_draw(&S_TITLE, fFleur, TOP_W / 2.0f, 104.0f, false);
     else ui_draw_sc("inv_divider", TOP_W / 2.0f, 104.0f, 1.55f);
 
-    /* Clean 4-item main menu with dedicated live Language selector */
+    /* Clean 4-item main menu (Start / Extras / Options / Quit) */
+    const char *optTxt = ss_tr("MainMenu", "MAIN_OPTIONS");
+    if (!optTxt || !optTxt[0]) optTxt = (g_lang == LANG_ZH) ? "选项" : (g_lang == LANG_ES ? "Opciones" : "Options");
     const char *items[4];
-    char langLine[80];
-    if (g_lang == LANG_ZH)      snprintf(langLine, sizeof langLine, "语言：◀ %s ▶", ss_lang_name(g_lang));
-    else if (g_lang == LANG_ES) snprintf(langLine, sizeof langLine, "Idioma: ◀ %s ▶", ss_lang_name(g_lang));
-    else                        snprintf(langLine, sizeof langLine, "Language: ◀ %s ▶", ss_lang_name(g_lang));
-
     items[0] = ss_tr("MainMenu", "MAIN_START");
     items[1] = ss_tr("MainMenu", "MAIN_EXTRAS");
-    items[2] = langLine;
+    items[2] = optTxt;
     items[3] = ss_tr("MainMenu", "MAIN_QUIT");
 
     for (int i = 0; i < 4; i++) {
@@ -5333,9 +5635,11 @@ static void draw_title_screen(void) {
                          i == g_titleSel ? C2D_Color32(255, 250, 242, 255) : C2D_Color32(185, 178, 186, 215));
     }
     const char *hint = (g_lang == LANG_ZH)
-        ? "↑/↓ 选择 · A 确认 · ◀/▶ 或 L/R 切换语言"
-        : (g_lang == LANG_ES ? "↑/↓ Elegir · A Aceptar · ◀/▶ o L/R Idioma" : "↑/↓ Select · A Confirm · ◀/▶ or L/R Language");
+        ? "↑/↓ 选择 · A 确认 · L/R 切换语言"
+        : (g_lang == LANG_ES ? "↑/↓ Elegir · A Aceptar · L/R Idioma" : "↑/↓ Select · A Confirm · L/R Language");
     zh_draw_centered(hint, TOP_W / 2.0f, 216.0f, 0.38f, C2D_Color32(195, 185, 188, 195));
+
+    if (g_pauseOpen) draw_pause_overlay();
 }
 
 static void draw_saves_screen(void) {
@@ -5821,11 +6125,64 @@ int main(void) {
                 g_splashT -= dt;
                 if (down & (KEY_A | KEY_B | KEY_START | KEY_X | KEY_Y)) g_splashT = 0.0f;
                 if (g_splashT < 0.0f) g_splashT = 0.0f;
+            } else if (g_pauseOpen) {
+                if (g_pausePage == 2 && g_rebindWait) {
+                    if (down & (KEY_START | KEY_SELECT)) {
+                        g_rebindWait = false;
+                    } else {
+                        for (int k = 0; k < 8; k++) {
+                            if (down & REMAPPABLE_KEYS[k]) {
+                                bind_set_swap(g_bindSel, REMAPPABLE_KEYS[k]);
+                                settings_save();
+                                g_rebindWait = false;
+                                ss_audio_sfx("hit");
+                                break;
+                            }
+                        }
+                    }
+                } else if (down & KEY_START) {
+                    g_pauseOpen = false; g_pausePage = 0; g_rebindWait = false;
+                } else if (g_pausePage == 1) {
+                    if (down & KEY_DUP)   g_optSel = (g_optSel + 4) % 5;
+                    if (down & KEY_DDOWN) g_optSel = (g_optSel + 1) % 5;
+                    if (down & KEY_B)     { g_pauseOpen = false; g_pausePage = 0; }
+                    else if (g_optSel == 0 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A))) {
+                        int step = (down & KEY_DLEFT) ? (LANG_COUNT - 1) : 1;
+                        ss_lang_set((SsLang)((g_lang + step) % LANG_COUNT));
+                        settings_save();
+                        ss_audio_sfx("hit");
+                    } else if (g_optSel == 1 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A))) {
+                        int step = (down & KEY_DLEFT) ? 4 : 1;
+                        g_fontSizeIdx = (g_fontSizeIdx + step) % 5;
+                        g_fontScale = FONT_SCALES[g_fontSizeIdx];
+                        settings_save();
+                        ss_audio_sfx("hit");
+                    } else if (down & KEY_A) {
+                        if (g_optSel == 2) { g_pausePage = 2; g_bindSel = 0; g_rebindWait = false; ss_audio_sfx("hit"); }
+                        else if (g_optSel == 3) { g_pauseOpen = false; g_pausePage = 0; g_mode = GM_CHAPTERS; }
+                        else if (g_optSel == 4) { g_pauseOpen = false; g_pausePage = 0; }
+                    }
+                } else {
+                    if (down & KEY_DUP)   g_bindSel = (g_bindSel + ACT_COUNT) % (ACT_COUNT + 1);
+                    if (down & KEY_DDOWN) g_bindSel = (g_bindSel + 1) % (ACT_COUNT + 1);
+                    if (down & KEY_B)     g_pausePage = 1;
+                    else if (g_bindSel < ACT_COUNT && (down & (KEY_DLEFT | KEY_DRIGHT))) {
+                        int cur = 0;
+                        for (int k = 0; k < 8; k++) if (REMAPPABLE_KEYS[k] == g_binds[g_bindSel]) { cur = k; break; }
+                        int next = (cur + ((down & KEY_DLEFT) ? 7 : 1)) % 8;
+                        bind_set_swap(g_bindSel, REMAPPABLE_KEYS[next]);
+                        settings_save();
+                        ss_audio_sfx("hit");
+                    } else if (down & KEY_A) {
+                        if (g_bindSel < ACT_COUNT) g_rebindWait = true;
+                        else { binds_reset_defaults(); settings_save(); ss_audio_sfx("hit"); }
+                    }
+                }
             } else {
             if (down & KEY_DUP) g_titleSel = (g_titleSel + 3) % 4;
             if (down & KEY_DDOWN) g_titleSel = (g_titleSel + 1) % 4;
-            if ((down & (KEY_L | KEY_R)) || (g_titleSel == 2 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A)))) {
-                int step = (down & (KEY_DLEFT | KEY_L)) ? (LANG_COUNT - 1) : 1;
+            if (down & (KEY_L | KEY_R)) {
+                int step = (down & KEY_L) ? (LANG_COUNT - 1) : 1;
                 ss_lang_set((SsLang)((g_lang + step) % LANG_COUNT));
                 settings_save();
                 ss_audio_sfx("hit");
@@ -5835,6 +6192,7 @@ int main(void) {
                     g_delConfirmSlot = -1;
                 }
                 else if (g_titleSel == 1) { g_mode = GM_CHAPTERS; }
+                else if (g_titleSel == 2) { g_pauseOpen = true; g_pausePage = 1; g_optSel = 0; g_rebindWait = false; ss_audio_sfx("hit"); }
                 else if (g_titleSel == 3) break;
             }
             if (down & KEY_START) break;
@@ -5914,7 +6272,7 @@ int main(void) {
         } else {
             // GM_PLAY
             if (g_pauseOpen) {
-                if (g_pausePage == 1 && g_rebindWait) {
+                if (g_pausePage == 2 && g_rebindWait) {
                     if (down & (KEY_START | KEY_SELECT)) {
                         g_rebindWait = false;
                     } else {
@@ -5931,31 +6289,39 @@ int main(void) {
                 } else if (down & KEY_START) {
                     g_pauseOpen = false; g_pausePage = 0; g_rebindWait = false;
                 } else if (g_pausePage == 0) {
-                    if (down & KEY_DUP)   g_pauseSel = (g_pauseSel + 5) % 6;
-                    if (down & KEY_DDOWN) g_pauseSel = (g_pauseSel + 1) % 6;
+                    if (down & KEY_DUP)   g_pauseSel = (g_pauseSel + 2) % 3;
+                    if (down & KEY_DDOWN) g_pauseSel = (g_pauseSel + 1) % 3;
                     if (down & KEY_B)     g_pauseOpen = false;
-                    if (g_pauseSel == 1 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A))) {
+                    else if (down & KEY_A) {
+                        if (g_pauseSel == 0) g_pauseOpen = false;
+                        else if (g_pauseSel == 1) { g_pausePage = 1; g_optSel = 0; g_rebindWait = false; ss_audio_sfx("hit"); }
+                        else if (g_pauseSel == 2) { g_pauseOpen = false; g_pausePage = 0; g_mode = GM_TITLE; }
+                    }
+                } else if (g_pausePage == 1) {
+                    if (down & KEY_DUP)   g_optSel = (g_optSel + 4) % 5;
+                    if (down & KEY_DDOWN) g_optSel = (g_optSel + 1) % 5;
+                    if (down & KEY_B)     g_pausePage = 0;
+                    else if (g_optSel == 0 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A))) {
                         int step = (down & KEY_DLEFT) ? (LANG_COUNT - 1) : 1;
                         ss_lang_set((SsLang)((g_lang + step) % LANG_COUNT));
                         settings_save();
                         ss_audio_sfx("hit");
-                    } else if (g_pauseSel == 2 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A))) {
+                    } else if (g_optSel == 1 && (down & (KEY_DLEFT | KEY_DRIGHT | KEY_A))) {
                         int step = (down & KEY_DLEFT) ? 4 : 1;
                         g_fontSizeIdx = (g_fontSizeIdx + step) % 5;
                         g_fontScale = FONT_SCALES[g_fontSizeIdx];
                         settings_save();
                         ss_audio_sfx("hit");
                     } else if (down & KEY_A) {
-                        if (g_pauseSel == 0) g_pauseOpen = false;
-                        else if (g_pauseSel == 3) { g_pausePage = 1; g_bindSel = 0; g_rebindWait = false; ss_audio_sfx("hit"); }
-                        else if (g_pauseSel == 4) { g_pauseOpen = false; g_mode = GM_CHAPTERS; }
-                        else if (g_pauseSel == 5) { g_pauseOpen = false; g_mode = GM_TITLE; }
+                        if (g_optSel == 2) { g_pausePage = 2; g_bindSel = 0; g_rebindWait = false; ss_audio_sfx("hit"); }
+                        else if (g_optSel == 3) { g_pauseOpen = false; g_pausePage = 0; g_mode = GM_CHAPTERS; }
+                        else if (g_optSel == 4) { g_pausePage = 0; }
                     }
                 } else {
                     if (down & KEY_DUP)   g_bindSel = (g_bindSel + ACT_COUNT) % (ACT_COUNT + 1);
                     if (down & KEY_DDOWN) g_bindSel = (g_bindSel + 1) % (ACT_COUNT + 1);
-                    if (down & KEY_B)     g_pausePage = 0;
-                    if (g_bindSel < ACT_COUNT && (down & (KEY_DLEFT | KEY_DRIGHT))) {
+                    if (down & KEY_B)     g_pausePage = 1;
+                    else if (g_bindSel < ACT_COUNT && (down & (KEY_DLEFT | KEY_DRIGHT))) {
                         int cur = 0;
                         for (int k = 0; k < 8; k++) if (REMAPPABLE_KEYS[k] == g_binds[g_bindSel]) { cur = k; break; }
                         int next = (cur + ((down & KEY_DLEFT) ? 7 : 1)) % 8;
@@ -5969,96 +6335,10 @@ int main(void) {
                 }
             } else {
             if (down & KEY_START) {
-                g_pauseOpen = true; g_pausePage = 0; g_pauseSel = 0; g_rebindWait = false;
+                g_pauseOpen = true; g_pausePage = 0; g_pauseSel = 0; g_optSel = 0; g_rebindWait = false;
                 g_menuOpen = false; g_shopOpen = false; g_bellwayOpen = false; D.open = false;
             }
             if ((down & KEY_ZL) && !key_is_bound(KEY_ZL) && !g_pauseOpen) { g_mode = GM_CHAPTERS; g_menuOpen = false; g_shopOpen = false; D.open = false; }
-            // Start Pause & Settings Overlay (Language / Font Size / Key Bindings)
-    if (g_pauseOpen) {
-        C2D_DrawRectSolid(0, 0, 0.86f, TOP_W, TOP_H, C2D_Color32(6, 4, 10, 232));
-        ui_draw_sc_z("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.45f, 0.87f);
-        static const char *FS_ZH[5] = { "85% 小", "100% 默认", "115% 中大", "130% 大", "145% 特大" };
-        static const char *FS_EN[5] = { "85% Small", "100% Normal", "115% Med-Large", "130% Large", "145% X-Large" };
-        static const char *FS_ES[5] = { "85% Pequeño", "100% Normal", "115% Mediano", "130% Grande", "145% Muy grande" };
-        const char *fsLabel = (g_lang == LANG_ZH) ? FS_ZH[g_fontSizeIdx] : (g_lang == LANG_ES ? FS_ES[g_fontSizeIdx] : FS_EN[g_fontSizeIdx]);
-
-        if (g_pausePage == 0) {
-            const char *title = (g_lang == LANG_ZH) ? "暂停 · 设置" : (g_lang == LANG_ES ? "Pausa · Ajustes" : "Paused · Settings");
-            zh_draw_centered(title, TOP_W / 2.0f, 14.0f, 0.62f, C2D_Color32(255, 246, 232, 255));
-            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 38.0f, 1.65f, 0.88f);
-
-            char langRow[80], fontRow[80];
-            if (g_lang == LANG_ZH) {
-                snprintf(langRow, sizeof langRow, "语言：◀ %s ▶", ss_lang_name(g_lang));
-                snprintf(fontRow, sizeof fontRow, "字号：◀ %s ▶", fsLabel);
-            } else if (g_lang == LANG_ES) {
-                snprintf(langRow, sizeof langRow, "Idioma: ◀ %s ▶", ss_lang_name(g_lang));
-                snprintf(fontRow, sizeof fontRow, "Fuente: ◀ %s ▶", fsLabel);
-            } else {
-                snprintf(langRow, sizeof langRow, "Language: ◀ %s ▶", ss_lang_name(g_lang));
-                snprintf(fontRow, sizeof fontRow, "Font Size: ◀ %s ▶", fsLabel);
-            }
-            const char *rows[6];
-            rows[0] = (g_lang == LANG_ZH) ? "继续游戏" : (g_lang == LANG_ES ? "Continuar" : "Resume");
-            rows[1] = langRow;
-            rows[2] = fontRow;
-            rows[3] = (g_lang == LANG_ZH) ? "键位设置" : (g_lang == LANG_ES ? "Controles" : "Key Bindings");
-            rows[4] = (g_lang == LANG_ZH) ? "章节选择" : (g_lang == LANG_ES ? "Capítulos" : "Chapters");
-            rows[5] = (g_lang == LANG_ZH) ? "返回标题" : (g_lang == LANG_ES ? "Volver al título" : "Return to Title");
-
-            for (int i = 0; i < 6; i++) {
-                float y = 48.0f + i * 25.0f;
-                bool sel = (i == g_pauseSel);
-                if (sel) {
-                    C2D_DrawRectSolid(58.0f, y - 2.0f, 0.875f, TOP_W - 116.0f, 21.0f, C2D_Color32(95, 24, 34, 145));
-                    float p = 0.60f + 0.06f * sinf(g_uiClock * 7.0f);
-                    ui_draw_sc_z("inv_cursor", 70.0f, y + 8.0f, p, 0.89f);
-                }
-                zh_draw_centered(rows[i], TOP_W / 2.0f, y, 0.48f,
-                                 sel ? C2D_Color32(255, 250, 240, 255) : C2D_Color32(195, 188, 198, 225));
-            }
-            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 30.0f, 1.65f, 0.88f);
-            const char *ft = (g_lang == LANG_ZH) ? "↑/↓ 选择 · ◀/▶ 调整 · A 确认 · B/START 继续"
-                           : (g_lang == LANG_ES ? "↑/↓ Elegir · ◀/▶ Ajustar · A OK · B/START Volver" : "↑/↓ Select · ◀/▶ Adjust · A OK · B/START Resume");
-            zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 24.0f, 0.36f, C2D_Color32(205, 196, 200, 210));
-        } else {
-            const char *title = (g_lang == LANG_ZH) ? "键位设置" : (g_lang == LANG_ES ? "Controles" : "Key Bindings");
-            zh_draw_centered(title, TOP_W / 2.0f, 10.0f, 0.58f, C2D_Color32(255, 246, 232, 255));
-            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 34.0f, 1.65f, 0.88f);
-
-            static const char *ACT_ZH[ACT_COUNT] = { "跳跃", "攻击 / 蓄力", "缚丝回血", "冲刺 / 疾跑", "灵丝技", "特殊能力", "红工具" };
-            static const char *ACT_EN[ACT_COUNT] = { "Jump", "Attack / Charge", "Bind (Heal)", "Dash / Sprint", "Silk Skill", "Ability", "Red Tool" };
-            static const char *ACT_ES[ACT_COUNT] = { "Saltar", "Atacar / Cargar", "Atar (Curar)", "Impulso", "Habilidad", "Especial", "Herramienta" };
-
-            for (int i = 0; i < ACT_COUNT + 1; i++) {
-                float y = 42.0f + i * 21.0f;
-                bool sel = (i == g_bindSel);
-                if (sel) {
-                    C2D_DrawRectSolid(42.0f, y - 1.0f, 0.875f, TOP_W - 84.0f, 18.0f,
-                                      (g_rebindWait && i < ACT_COUNT) ? C2D_Color32(145, 72, 24, 185) : C2D_Color32(95, 24, 34, 145));
-                    float p = 0.52f + 0.05f * sinf(g_uiClock * 7.0f);
-                    ui_draw_sc_z("inv_cursor", 54.0f, y + 8.0f, p, 0.89f);
-                }
-                if (i < ACT_COUNT) {
-                    const char *an = (g_lang == LANG_ZH) ? ACT_ZH[i] : (g_lang == LANG_ES ? ACT_ES[i] : ACT_EN[i]);
-                    zh_draw(an, 72.0f, y + 1.0f, 0.42f, sel ? C2D_Color32(255, 250, 240, 255) : C2D_Color32(200, 194, 205, 225));
-                    char kb[32];
-                    if (g_rebindWait && sel) snprintf(kb, sizeof kb, "[ ... ]");
-                    else snprintf(kb, sizeof kb, "◀  [%s]  ▶", key_btn_name(g_binds[i]));
-                    zh_draw(kb, TOP_W - 142.0f, y + 1.0f, 0.42f,
-                            (g_rebindWait && sel) ? C2D_Color32(255, 220, 120, 255) : (sel ? C2D_Color32(255, 244, 205, 255) : C2D_Color32(220, 212, 196, 225)));
-                } else {
-                    const char *rst = (g_lang == LANG_ZH) ? "恢复默认键位" : (g_lang == LANG_ES ? "Restablecer controles" : "Reset to Defaults");
-                    zh_draw_centered(rst, TOP_W / 2.0f, y + 1.0f, 0.42f, sel ? C2D_Color32(255, 232, 190, 255) : C2D_Color32(195, 185, 185, 220));
-                }
-            }
-            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 28.0f, 1.65f, 0.88f);
-            const char *ft = g_rebindWait
-                ? ((g_lang == LANG_ZH) ? "请按下新按键 (START 取消 · 冲突自动互换)" : (g_lang == LANG_ES ? "Pulsa tecla nueva (START cancelar)" : "Press new button (START cancel · auto-swap)"))
-                : ((g_lang == LANG_ZH) ? "A 录入 · ◀/▶ 切换 · B 返回 (自动互换冲突键)" : (g_lang == LANG_ES ? "A Asignar · ◀/▶ Cambiar · B Volver" : "A Rebind · ◀/▶ Cycle · B Back (auto-swap)"));
-            zh_draw_centered(ft, TOP_W / 2.0f, TOP_H - 22.0f, 0.34f, C2D_Color32(205, 196, 200, 210));
-        }
-    }
 
     if (g_fadeT > 0) { g_fadeT -= dt; if (g_fadeT < 0) g_fadeT = 0; }
             if (g_shakeT > 0) { g_shakeT -= dt; if (g_shakeT < 0) g_shakeT = 0; }
@@ -6104,31 +6384,66 @@ int main(void) {
                     g_shopSel = 0;
                 } else if (down & (KEY_A | KEY_B)) {
                     D.cur++;
-                    if (D.cur >= D.npages) D.open = false;
+                    if (D.cur >= D.npages) {
+                        D.open = false;
+                        if (g_storyDlgStage == 1) {
+                            const char *mn = (g_lang == LANG_ZH) ? "教堂侍女" : (g_lang == LANG_ES ? "Cuidadora" : "Chapel Maid");
+                            g_storyDlgStage = 2;
+                            dialogue_open(mn, "Bonebottom", "BB_CARETAKER_MEET_1");
+                        } else if (g_storyDlgStage == 2) {
+                            const char *mn = (g_lang == LANG_ZH) ? "教堂侍女" : (g_lang == LANG_ES ? "Cuidadora" : "Chapel Maid");
+                            g_storyDlgStage = 3;
+                            dialogue_open(mn, "Bonebottom", "BB_CARETAKER_MEET_2");
+                        } else if (g_storyDlgStage == 3) {
+                            const char *mn = (g_lang == LANG_ZH) ? "教堂侍女" : (g_lang == LANG_ES ? "Cuidadora" : "Chapel Maid");
+                            g_storyDlgStage = 0;
+                            dialogue_open(mn, "Bonebottom", "BB_CARETAKER_MEET_3");
+                        }
+                    }
                 }
             } else {
                 if (down & KEY_SELECT) g_menuOpen = !g_menuOpen;
                 if (g_menuOpen) {
-                    if (down & KEY_DLEFT) {
-                        for (int k = 1; k <= NUM_CRESTS; k++) {
-                            int cand = (g_crest + NUM_CRESTS - k) % NUM_CRESTS;
-                            if (crest_is_owned(cand)) { g_crest = cand; break; }
+                    if (down & KEY_L) { g_menuTab = (g_menuTab + 2) % 3; ss_audio_sfx("hit"); }
+                    if (down & KEY_R) { g_menuTab = (g_menuTab + 1) % 3; ss_audio_sfx("hit"); }
+                    if (g_menuTab == 0) {
+                        if (down & KEY_DUP)   g_invSel = (g_invSel + 8) % 9;
+                        if (down & KEY_DDOWN) g_invSel = (g_invSel + 1) % 9;
+                        if ((down & KEY_A) && g_invSel < 6) {
+                            if (P.hasSilkSkill[g_invSel]) { P.activeSilkSkill = g_invSel; ss_audio_sfx("hit"); }
+                            else { snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "尚未习得该灵丝技" : "Skill not learned"); g_shopMsgT = 1.3f; }
                         }
-                    }
-                    if (down & KEY_DRIGHT) {
-                        for (int k = 1; k <= NUM_CRESTS; k++) {
-                            int cand = (g_crest + k) % NUM_CRESTS;
-                            if (crest_is_owned(cand)) { g_crest = cand; break; }
+                    } else if (g_menuTab == 1) {
+                        if (down & KEY_DLEFT) {
+                            for (int k = 1; k <= NUM_CRESTS; k++) {
+                                int cand = (g_crest + NUM_CRESTS - k) % NUM_CRESTS;
+                                if (crest_is_owned(cand)) { g_crest = cand; break; }
+                            }
                         }
-                    }
-                    if (down & KEY_DUP) g_toolSel = (g_toolSel + NUM_TOOLS - 1) % NUM_TOOLS;
-                    if (down & KEY_DDOWN) g_toolSel = (g_toolSel + 1) % NUM_TOOLS;
-                    if (down & KEY_L) P.activeSilkSkill = (P.activeSilkSkill + 5) % 6;
-                    if (down & KEY_R) P.activeSilkSkill = (P.activeSilkSkill + 1) % 6;
-                    if (down & KEY_ZR) P.activeTool = (P.activeTool + 1) % 3;
-                    if (down & KEY_A) {
-                        if (tool_is_owned(g_toolSel)) TOOLS[g_toolSel].equipped = !TOOLS[g_toolSel].equipped;
-                        else { snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "尚未获得该工具" : "Tool not owned"); g_shopMsgT = 1.4f; }
+                        if (down & KEY_DRIGHT) {
+                            for (int k = 1; k <= NUM_CRESTS; k++) {
+                                int cand = (g_crest + k) % NUM_CRESTS;
+                                if (crest_is_owned(cand)) { g_crest = cand; break; }
+                            }
+                        }
+                        if (down & KEY_DUP) g_toolSel = (g_toolSel + NUM_TOOLS - 1) % NUM_TOOLS;
+                        if (down & KEY_DDOWN) g_toolSel = (g_toolSel + 1) % NUM_TOOLS;
+                        if (down & KEY_ZR) P.activeTool = (P.activeTool + 1) % 3;
+                        if (down & KEY_A) {
+                            if (tool_is_owned(g_toolSel)) TOOLS[g_toolSel].equipped = !TOOLS[g_toolSel].equipped;
+                            else { snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "尚未获得该工具" : "Tool not owned"); g_shopMsgT = 1.4f; }
+                        }
+                    } else {
+                        float ps = 95.0f * dt;
+                        if (held & KEY_DLEFT)  g_mapPanX += ps;
+                        if (held & KEY_DRIGHT) g_mapPanX -= ps;
+                        if (held & KEY_DUP)    g_mapPanY += ps;
+                        if (held & KEY_DDOWN)  g_mapPanY -= ps;
+                        if (g_mapPanX < -120.0f) g_mapPanX = -120.0f;
+                        if (g_mapPanX >  120.0f) g_mapPanX =  120.0f;
+                        if (g_mapPanY < -90.0f)  g_mapPanY = -90.0f;
+                        if (g_mapPanY >  90.0f)  g_mapPanY =  90.0f;
+                        if (down & KEY_A) { g_mapPanX = 0.0f; g_mapPanY = 0.0f; }
                     }
                     if (down & KEY_B) g_menuOpen = false;
                 }
@@ -6156,8 +6471,66 @@ int main(void) {
                         play_anim("Idle Hurt", true);
                         burst_parts(P.x, P.y + 0.5f, 12, 4.5f, 0.35f, 2.4f, 8.0f, 195, 215, 185);
                     }
+                } else if (g_faintT > 0.0f) {
+                    /* Bonebottom collapse & fade -> wake up to Chapel Maid dialogue */
+                    g_faintT -= dt;
+                    P.vx = 0; P.vy = 0;
+                    play_anim(g_faintT > 0.65f ? "Death" : "Wake Up Ground", false);
+                    player_update_anim(dt, false, false);
+                    if (g_faintT <= 0.0f) {
+                        g_faintT = 0.0f;
+                        const char *mn = (g_lang == LANG_ZH) ? "教堂侍女" : (g_lang == LANG_ES ? "Cuidadora" : "Chapel Maid");
+                        g_storyDlgStage = 1;
+                        g_dlgHasShop = false;
+                        play_anim("Wake Up Ground", true);
+                        dialogue_open(mn, "Bonebottom", "BB_CARETAKER_PRE_MEET");
+#ifdef __HOST__
+                        HMET.dialoguesOpened++;
+#endif
+                    }
                 } else if (!g_menuOpen) {
-                    // Check D-Pad Up to Collect Ability Pickup, Rest at Bench, OR Talk to nearby NPC!
+                    /* Playable Story Triggers */
+                    if (!D.open && g_weakT <= 0.0f) {
+                        if (!strcmp(R.id, "tut_01") && !(g_storyFlags & STORY_TUT01_WEAK) && P.y >= 24.0f && P.x <= 34.0f) {
+                            g_storyFlags |= STORY_TUT01_WEAK;
+                            g_weakMode = 1; g_weakT = 3.5f; g_weakShakeCd = 0.1f; g_shakeT = 0.55f;
+                        } else if (!strcmp(R.id, "tut_03") && !(g_storyFlags & STORY_TUT03_WEAK) && !g_bossDefeated && P.x >= 84.0f) {
+                            g_storyFlags |= STORY_TUT03_WEAK;
+                            g_weakMode = 1; g_weakT = 3.0f; g_weakShakeCd = 0.1f; g_shakeT = 0.45f;
+                        } else if (!strcmp(R.id, "tut_04") && !(g_storyFlags & STORY_TUT04_CHAPEL)) {
+                            g_storyFlags |= STORY_TUT04_CHAPEL;
+                            g_shakeT = 0.35f;
+                            snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                                     (g_lang == LANG_ZH) ? "破败礼拜堂 · 静谧的回响" : (g_lang == LANG_ES ? "Capilla en ruinas · Un eco débil" : "Ruined Chapel · A faint echo"));
+                            g_shopMsgT = 3.2f;
+                        } else if (!strcmp(R.id, "bonetown") && !(g_storyFlags & STORY_BONETOWN_WEAK) && P.x < 75.0f) {
+                            g_weakMode = 2; g_weakT = 18.0f; g_weakShakeCd = 0.1f; g_shakeT = 0.50f;
+                        } else if (!strcmp(R.id, "belltown") && !(g_storyFlags & STORY_BELLTOWN_HAUNT) && P.x >= 24.0f && P.x <= 56.0f) {
+                            g_storyFlags |= STORY_BELLTOWN_HAUNT;
+                            g_shakeT = 0.50f;
+                            const char *hn = (g_lang == LANG_ZH) ? "钟隐士" : (g_lang == LANG_ES ? "Ermitaño" : "Bell Hermit");
+                            g_dlgHasShop = false;
+                            dialogue_open(hn, "Belltown", "BELLHERMIT_ENSLAVED_1");
+                        } else if (!strcmp(R.id, "song_01") && !(g_storyFlags & STORY_CITADEL_ARRIVE)) {
+                            g_storyFlags |= STORY_CITADEL_ARRIVE;
+                            start_act_card(2, "song_01");
+                        }
+                    }
+                    if (g_weakT > 0.0f) {
+                        g_weakT -= dt;
+                        g_weakShakeCd -= dt;
+                        if (g_weakShakeCd <= 0.0f) { g_shakeT = 0.14f; g_weakShakeCd = 1.25f; }
+                        if (g_weakMode == 2 && (P.x >= 68.0f || g_weakT <= 0.0f)) {
+                            g_storyFlags |= STORY_BONETOWN_WEAK;
+                            g_weakT = 0.0f; g_weakMode = 0;
+                            g_faintT = 1.6f; P.vx = 0; P.vy = 0;
+                            play_anim("Idle Hurt", true);
+                        } else if (g_weakT <= 0.0f) {
+                            g_weakT = 0.0f; g_weakMode = 0;
+                        }
+                    }
+                    if (g_faintT <= 0.0f) {
+                        // Check D-Pad Up to Collect Ability Pickup, Rest at Bench, OR Talk to nearby NPC!
                     if (down & KEY_DUP) {
                         bool acted = false;
                         for (int i = 0; i < R.npickups; i++) {
@@ -6328,15 +6701,15 @@ int main(void) {
                         bool upHeldNow = (held & KEY_DUP) != 0;
                         bool downHeldNow = (held & KEY_DDOWN) != 0;
                         if (down & kJump) { g_bufJump = true; if (g_tutStep == 2) g_tutStep = 3; }
-                        if (down & kDash) g_bufDash = true;
-                        if (down & kAtk) { g_bufSlash = true; if (g_tutStep == 3) g_tutStep = 4; }
+                        if ((down & kDash) && g_weakT <= 0.0f) g_bufDash = true;
+                        if ((down & kAtk) && g_weakT <= 0.0f) { g_bufSlash = true; if (g_tutStep == 3) g_tutStep = 4; }
                         if (down & kBind) { if (g_tutStep == 0 && P.silk >= PD_INIT_BIND_SILK_COST && P.hp < P.maxHp) g_tutStep = 1; }
-                        if (down & kTool) use_active_red_tool();
-                        if (down & kSkill) {
+                        if ((down & kTool) && g_weakT <= 0.0f) use_active_red_tool();
+                        if ((down & kSkill) && g_weakT <= 0.0f) {
                             if (upHeldNow) use_active_red_tool();
                             else g_bufSkill = true;
                         }
-                        if (down & kAbil) g_bufAbility = true;
+                        if ((down & kAbil) && g_weakT <= 0.0f) g_bufAbility = true;
 #ifdef __HOST__
                         if (g_hostAutoChase) {
                             /* Virtual player controller for host combat regression: chases nearest alive enemy/boss */
@@ -6378,7 +6751,11 @@ int main(void) {
                         update_drops(dt);
                         update_parts(dt);
                         player_update_anim(dt, (held & KEY_DUP) != 0, (held & KEY_DDOWN) != 0);
+                        if (g_weakT > 0.0f && P.onGround && fabsf(P.vx) < 0.4f) {
+                            play_anim("Idle Hurt", false);
+                        }
                     }
+                    } /* end g_faintT <= 0 */
                 }
             }
             } /* end !g_pauseOpen */
