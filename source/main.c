@@ -413,7 +413,7 @@ typedef struct {
     u16 *nameFrame;
 } SpriteSet;
 
-static SpriteSet S_HORNET, S_UI, S_MAPS, S_ENEMY, S_ENEMY_WORLD, S_FX, S_VFX, S_JOURNAL, S_PROPS, S_TITLE, S_HUDSILK, S_BARRIER, S_COCOON, S_EXTRA, S_COLLECT;
+static SpriteSet S_HORNET, S_UI, S_MAPS, S_ENEMY, S_ENEMY_WORLD, S_FX, S_VFX, S_JOURNAL, S_PROPS, S_TITLE, S_HUDSILK, S_BARRIER, S_COCOON, S_EXTRA, S_COLLECT, S_NPCS;
 static float g_splashT = 2.2f;       // Official Team Cherry opening logo splash (ZH/EN)
 static float g_saveIconT = 0.0f;     // Official auto-save checkpoint indicator timer
 static float g_upgPopT = 0.0f;       // Official Spool / Mask / Ability upgrade popup timer
@@ -491,6 +491,7 @@ static int   g_weakMode = 0;      /* 0=none, 1=short tremor, 2=bonetown weak wal
 static float g_faintT = 0.0f;     /* >0: bonetown collapse -> fade -> Chapel Maid wakeup */
 static int   g_storyDlgStage = 0; /* 1..3 chains BB_CARETAKER_MEET_1..3 */
 static u32   g_mapsOwnedMask = 0; /* bit i = owns map for region id i (0..15) */
+static float g_bugCryCd = 0.0f;   /* cooldown between ambient bug aggro/attack cries */
 
 static bool spr_load(SpriteSet *s, const char *path) {
     memset(s, 0, sizeof *s);
@@ -587,21 +588,29 @@ static int spr_named(const SpriteSet *s, const char *name) {
     return -1;
 }
 
-static void spr_draw_tinted(const SpriteSet *s, int fi, float x, float y, bool flipX, const C2D_ImageTint *tint) {
+static void spr_draw_tinted_z(const SpriteSet *s, int fi, float x, float y, float z, bool flipX, const C2D_ImageTint *tint) {
     if (fi < 0 || fi >= s->nframes) return;
     const Frame *f = &s->frames[fi];
     if (!flipX) {
-        C2D_DrawImageAt(f->img, floorf(x + f->ox), floorf(y + f->oy), 0.5f, tint, 1.0f, 1.0f);
+        C2D_DrawImageAt(f->img, floorf(x + f->ox), floorf(y + f->oy), z, tint, 1.0f, 1.0f);
     } else {
         Tex3DS_SubTexture ms = f->sub;
         float tl = ms.left; ms.left = ms.right; ms.right = tl;
         C2D_Image mi = { f->img.tex, &ms };
-        C2D_DrawImageAt(mi, floorf(x - (f->ox + f->w)), floorf(y + f->oy), 0.5f, tint, 1.0f, 1.0f);
+        C2D_DrawImageAt(mi, floorf(x - (f->ox + f->w)), floorf(y + f->oy), z, tint, 1.0f, 1.0f);
     }
 }
 
+static void spr_draw_tinted(const SpriteSet *s, int fi, float x, float y, bool flipX, const C2D_ImageTint *tint) {
+    spr_draw_tinted_z(s, fi, x, y, 0.5f, flipX, tint);
+}
+
+static void spr_draw_z(const SpriteSet *s, int fi, float x, float y, float z, bool flipX) {
+    spr_draw_tinted_z(s, fi, x, y, z, flipX, NULL);
+}
+
 static void spr_draw(const SpriteSet *s, int fi, float x, float y, bool flipX) {
-    spr_draw_tinted(s, fi, x, y, flipX, NULL);
+    spr_draw_tinted_z(s, fi, x, y, 0.5f, flipX, NULL);
 }
 
 /* ==================== HKRM v3 + HKL2 + SSM3 Room ==================== */
@@ -2590,6 +2599,17 @@ static bool shop_buy(int idx) {
     return true;
 }
 
+static const char *npc_voice_for_speaker(const char *speaker) {
+    if (!speaker) return NULL;
+    if (strstr(speaker, "佩布") || strstr(speaker, "Pebb")) return "voice_pebb";
+    if (strstr(speaker, "侍女") || strstr(speaker, "看守") || strstr(speaker, "Maid") || strstr(speaker, "Caretaker") || strstr(speaker, "Cuidadora")) return "voice_care";
+    if (strstr(speaker, "朝圣") || strstr(speaker, "Pilgrim") || strstr(speaker, "Peregrino")) return "voice_pilg";
+    if (strstr(speaker, "苔藓") || strstr(speaker, "德鲁伊") || strstr(speaker, "Druid")) return "voice_druid";
+    if (strstr(speaker, "钟心") || strstr(speaker, "Belltown") || strstr(speaker, "Campana")) return "voice_bell";
+    if (strstr(speaker, "隐士") || strstr(speaker, "Hermit") || strstr(speaker, "Ermita")) return "voice_herm";
+    return "voice_pilg";
+}
+
 static void dialogue_open(const char *speaker, const char *sheet, const char *key) {
     const char *raw = ss_tr(sheet, key);
     if (!raw || !*raw) return;
@@ -2620,7 +2640,13 @@ static void dialogue_open(const char *speaker, const char *sheet, const char *ke
             if (gt) { hornet = false; p = gt + 1; }
         }
     }
-    if (D.npages > 0) { D.open = true; D.cur = 0; }
+    if (D.npages > 0) {
+        D.open = true; D.cur = 0;
+        if (!D.isHornet[0]) {
+            const char *v = npc_voice_for_speaker(D.speaker);
+            if (v) ss_audio_sfx(v);
+        }
+    }
 }
 
 static void start_act_card(int actNum, const char *destRoom) {
@@ -3126,7 +3152,13 @@ static void update_enemies(float dt) {
 
         if (e->kind == EK_FLY) {
             /* Authentic Silksong Flying AI: AI_FLY_DRILL (Mossmir) / AI_FLY_SHOOT (Ranged) / AI_FLY_SWOOP (Swooper) */
-            if (dist < 13.5f) e->aggro = true;
+            if (dist < 13.5f) {
+                if (!e->aggro && g_bugCryCd <= 0.0f) {
+                    ss_audio_sfx((i & 1) ? "bug_cry2" : "bug_cry1");
+                    g_bugCryCd = 1.4f;
+                }
+                e->aggro = true;
+            }
             else if (dist > 22.0f) { e->aggro = false; e->state = 0; }
             e->timer -= dt;
             if (!e->aggro) {
@@ -3283,7 +3315,8 @@ static void update_enemies(float dt) {
                     if (e->timer <= 0) {
                         e->state = 2; e->timer = 0.70f;
                         e->vx = e->facing * 8.8f; e->vy = 13.5f;
-                        ss_audio_sfx("jump");
+                        if (g_bugCryCd <= 0.0f) { ss_audio_sfx((i & 1) ? "bug_cry2" : "bug_cry1"); g_bugCryCd = 1.4f; }
+                        else ss_audio_sfx("jump");
                     }
                 } else {
                     if (onFloor && e->vy <= 0 && e->timer < 0.55f) { e->state = 0; e->timer = 0.90f; e->vx = 0; }
@@ -3656,6 +3689,8 @@ static void update_enemies(float dt) {
     }
 }
 
+static void player_step_anim(float dt);
+
 static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool dashPressed, bool slashPressed, bool slashHeld, bool skillPressed, bool abilityPressed, bool upHeld, bool downHeld) {
     // Official 3-phase Hornet pickup animation (Collect Normal 1/2/3 or Collect Stand 1/2/3)
     if (g_pickupIdx >= 0) {
@@ -3672,6 +3707,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             } else {
                 P.vy = 0;
             }
+            player_step_anim(FIXED_DT);
             g_pickupT -= FIXED_DT;
             if (g_pickupPhase == 1 && g_pickupT <= 0.0f) {
                 int pi = g_pickupIdx;
@@ -4423,6 +4459,36 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
     check_room_gates();
 }
 
+static void player_step_anim(float dt) {
+    if (P.curAnim >= 0) {
+        const Anim *an = &S_HORNET.anims[P.curAnim];
+        if (an->count <= 1) P.animFrame = 0;
+        else if (an->wrap == 3) {
+            P.animT += dt * an->fps * P.animDir;
+            if (P.animT >= (float)(an->count - 1)) { P.animT = (float)(an->count - 1); P.animDir = -1; }
+            else if (P.animT <= 0.0f) { P.animT = 0.0f; P.animDir = 1; }
+            P.animFrame = (int)(P.animT + 0.5f);
+        } else if (an->wrap == 2) {
+            P.animT += dt * an->fps;
+            if (P.animT >= (float)(an->count - 1)) P.animT = (float)(an->count - 1);
+            P.animFrame = (int)P.animT;
+        } else if (an->wrap == 1) {
+            P.animT += dt * an->fps;
+            float ls = (an->loopStart < an->count) ? (float)an->loopStart : 0.0f;
+            float len = (float)an->count - ls;
+            if (P.animT >= (float)an->count && len > 0.0f)
+                P.animT = ls + fmodf(P.animT - (float)an->count, len);
+            P.animFrame = (int)P.animT;
+        } else {
+            P.animT += dt * an->fps;
+            P.animT = fmodf(P.animT, (float)an->count);
+            P.animFrame = (int)P.animT;
+        }
+        if (P.animFrame < 0) P.animFrame = 0;
+        if (P.animFrame >= an->count) P.animFrame = an->count - 1;
+    }
+}
+
 static void player_update_anim(float dt, bool upHeld, bool downHeld) {
     if (P.dying) play_anim("Death", false);
     else if (P.bindT > 0) play_anim((!strcmp(R.id, "tut_01") && g_tutStep <= 1) ? "Bind First" : "BindCharge Ground", false);
@@ -4453,33 +4519,7 @@ static void player_update_anim(float dt, bool upHeld, bool downHeld) {
     else if (P.hp <= 3 && !strcmp(R.id, "tut_01") && g_tutStep == 0) play_anim("Idle Hurt", false);
     else play_anim("Idle", false);
 
-    if (P.curAnim >= 0) {
-        const Anim *an = &S_HORNET.anims[P.curAnim];
-        if (an->count <= 1) P.animFrame = 0;
-        else if (an->wrap == 3) {
-            P.animT += dt * an->fps * P.animDir;
-            if (P.animT >= (float)(an->count - 1)) { P.animT = (float)(an->count - 1); P.animDir = -1; }
-            else if (P.animT <= 0.0f) { P.animT = 0.0f; P.animDir = 1; }
-            P.animFrame = (int)(P.animT + 0.5f);
-        } else if (an->wrap == 2) {
-            P.animT += dt * an->fps;
-            if (P.animT >= (float)(an->count - 1)) P.animT = (float)(an->count - 1);
-            P.animFrame = (int)P.animT;
-        } else if (an->wrap == 1) {
-            P.animT += dt * an->fps;
-            float ls = (an->loopStart < an->count) ? (float)an->loopStart : 0.0f;
-            float len = (float)an->count - ls;
-            if (P.animT >= (float)an->count && len > 0.0f)
-                P.animT = ls + fmodf(P.animT - (float)an->count, len);
-            P.animFrame = (int)P.animT;
-        } else {
-            P.animT += dt * an->fps;
-            P.animT = fmodf(P.animT, (float)an->count);
-            P.animFrame = (int)P.animT;
-        }
-        if (P.animFrame < 0) P.animFrame = 0;
-        if (P.animFrame >= an->count) P.animFrame = an->count - 1;
-    }
+    player_step_anim(dt);
 
     float tcx = (g_bossIntroT > 0.0f) ? (P.x * 0.45f + g_bossFocusX * 0.55f) : (P.x + P.facing * 1.6f);
     float tcy = (g_bossIntroT > 0.0f) ? (P.y * 0.45f + g_bossFocusY * 0.55f) : (P.y + 2.0f);
@@ -5241,8 +5281,16 @@ static void draw_top(void) {
     for (int i = 0; i < NUM_NPCS; i++) {
         if (strcmp(NPCS[i].room, R.id)) continue;
         float nx = (NPCS[i].x - cx) * PPU + TOP_W / 2.0f;
+        float groundY = (cy - NPCS[i].y) * PPU + TOP_H / 2.0f;
         float ny = (cy - NPCS[i].y - 1.0f) * PPU + TOP_H / 2.0f;
-        if (NPCS[i].isShop) {
+        int nfrm = ((int)(g_uiClock * 3.0f + i)) & 1;
+        char nkey[24]; snprintf(nkey, sizeof nkey, "npc_%d_%d", i, nfrm);
+        int nfi = spr_named(&S_NPCS, nkey);
+        if (nfi >= 0) {
+            bool faceRight = (P.x >= NPCS[i].x);
+            spr_draw_z(&S_NPCS, nfi, nx, groundY + 8.0f, 0.48f, faceRight);
+            if (NPCS[i].isShop) ui_draw_sc_z("inv_rosary", nx, groundY - 46.0f, 0.56f, 0.52f);
+        } else if (NPCS[i].isShop) {
             ui_draw_sc("inv_backboard", nx, ny - 2.0f, 0.46f);
             ui_draw_sc("inv_rosary",    nx, ny - 2.0f, 0.92f);
         } else {
@@ -5252,7 +5300,7 @@ static void draw_top(void) {
             const char *hint = NPCS[i].isShop
                 ? ((g_lang == LANG_ZH) ? "↑ 对话 · [X] 商店" : (g_lang == LANG_ES ? "↑ Hablar · [X] Tienda" : "↑ Talk · [X] Shop"))
                 : ((g_lang == LANG_ZH) ? "↑ 对话" : (g_lang == LANG_ES ? "↑ Hablar" : "↑ Talk"));
-            zh_draw_centered(hint, nx, ny - 26.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
+            zh_draw_centered(hint, nx, groundY - 58.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
         }
     }
     draw_drops(cx, cy);
@@ -5260,10 +5308,16 @@ static void draw_top(void) {
     if (P.curAnim >= 0 && !(P.invulnT > 0 && ((int)(g_uiClock * 20.0f) & 1))) {
         const Anim *an = &S_HORNET.anims[P.curAnim];
         int fi = S_HORNET.animFrames[an->first + P.animFrame];
+        // Remap near-empty frames in knight.spr (Dash fi=9, HardLand fi=70) so Hornet never flickers invisible
+        if (fi == 9) fi = 8;
+        else if (fi == 70) fi = 69;
         float sx = (P.x - cx) * PPU + TOP_W / 2.0f;
         float sy = (cy - P.y - 1.56f) * PPU + TOP_H / 2.0f;
+        bool poseFront = (g_wakeT > 0.0f || g_faintT > 0.0f ||
+                          (P.stateName && (!strcmp(P.stateName, "Wake Up Ground") || !strcmp(P.stateName, "Death"))));
+        float hz = poseFront ? 0.63f : 0.50f;
         draw_hero_light(sx, sy + 4.0f);
-        spr_draw(&S_HORNET, fi, sx, sy, P.facing > 0);
+        spr_draw_z(&S_HORNET, fi, sx, sy, hz, P.facing > 0);
         // Official Bind silk cocoon & orbiting white silk threads while healing!
         if (P.bindT > 0.0f) {
             float prog = 1.0f - (P.bindT / 0.95f);
@@ -6027,10 +6081,12 @@ static void draw_top(void) {
     }
     if (g_faintT > 0.0f) {
         float p = 1.0f - (g_faintT / 1.6f);
-        float a = (p < 0.5f) ? (p * 2.0f) : ((1.0f - p) * 2.0f);
-        if (a < 0.0f) a = 0.0f;
-        if (a > 1.0f) a = 1.0f;
-        C2D_DrawRectSolid(0, 0, 0.94f, TOP_W, TOP_H, C2D_Color32(4, 2, 6, (u8)(a * 255.0f)));
+        float a = 0.0f;
+        if (p >= 0.35f && p <= 0.72f) {
+            a = (p < 0.50f) ? (p - 0.35f) / 0.15f : (p > 0.60f ? (0.72f - p) / 0.12f : 1.0f);
+            if (a > 0.85f) a = 0.85f;
+        }
+        if (a > 0.0f) C2D_DrawRectSolid(0, 0, 0.94f, TOP_W, TOP_H, C2D_Color32(4, 2, 6, (u8)(a * 255.0f)));
     }
 
     // Pause / Options / Key Bindings Overlay
@@ -6505,6 +6561,7 @@ int main(void) {
     spr_load(&S_FX, "romfs:/gfx/ss_fx.spr");
     spr_load(&S_VFX, "romfs:/gfx/ss_vfx.spr");
     spr_load(&S_JOURNAL, "romfs:/gfx/ss_journal.spr");
+    spr_load(&S_NPCS, "romfs:/gfx/ss_npcs.spr");
     room_txt_cache_init();
     spr_load(&S_PROPS, "romfs:/gfx/ss_props.spr");
     spr_load(&S_TITLE, "romfs:/gfx/ss_title.spr");
@@ -6874,6 +6931,7 @@ int main(void) {
             if (g_upgPopT > 0) { g_upgPopT -= dt; if (g_upgPopT < 0) g_upgPopT = 0; }
             if (g_colMsgT > 0) { g_colMsgT -= dt; if (g_colMsgT < 0) g_colMsgT = 0; }
             if (g_actCardT > 0) { g_actCardT -= dt; if (g_actCardT < 0) g_actCardT = 0; }
+            if (g_bugCryCd > 0) { g_bugCryCd -= dt; if (g_bugCryCd < 0) g_bugCryCd = 0; }
             if (g_bellwayOpen) {
                 if (down & KEY_DUP) {
                     for (int k = 1; k <= NUM_BELLWAYS; k++) {
@@ -6907,6 +6965,10 @@ int main(void) {
                     g_shopSel = 0;
                 } else if (down & (KEY_A | KEY_B)) {
                     D.cur++;
+                    if (D.cur < D.npages && !D.isHornet[D.cur]) {
+                        const char *v = npc_voice_for_speaker(D.speaker);
+                        if (v) ss_audio_sfx(v);
+                    }
                     if (D.cur >= D.npages) {
                         D.open = false;
                         if (g_storyDlgStage == 1) {
@@ -6984,7 +7046,7 @@ int main(void) {
                     g_wakeT += dt;
                     if (g_wakeT < 0.65f) g_fadeT = 0.30f * (1.0f - g_wakeT / 0.65f);
                     play_anim("Wake Up Ground", false);
-                    player_update_anim(dt, false, false);
+                    player_step_anim(dt);
                     if (g_wakeT >= 1.85f && !g_wakeNeedleSfx) {
                         g_wakeNeedleSfx = true;
                         ss_audio_sfx("hit");
@@ -7007,7 +7069,7 @@ int main(void) {
                     g_faintT -= dt;
                     P.vx = 0; P.vy = 0;
                     play_anim(g_faintT > 0.65f ? "Death" : "Wake Up Ground", false);
-                    player_update_anim(dt, false, false);
+                    player_step_anim(dt);
                     if (g_faintT <= 0.0f) {
                         g_faintT = 0.0f;
                         const char *mn = (g_lang == LANG_ZH) ? "教堂侍女" : (g_lang == LANG_ES ? "Cuidadora" : "Chapel Maid");

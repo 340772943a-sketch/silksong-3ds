@@ -45,6 +45,8 @@ REQUIRED_PIPELINE_SCRIPTS = [
     "ss_build_hud_silk.py",
     "ss_build_extra_sprites.py",
     "ss_build_vfx_sprites.py",
+    "ss_build_npc_sprites.py",
+    "ss_build_voices.py",
     "ss_build_room.py",
     "ss_bake_all_rooms.py",
     "ss_bake_hd_rooms.py",

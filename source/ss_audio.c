@@ -13,7 +13,7 @@
 #define BGM_SAMPLES  4096
 #define SFX_CH0      2
 #define SFX_CHN      8
-#define MAX_SFX      16
+#define MAX_SFX      32
 
 typedef struct {
     char name[16];
@@ -100,6 +100,15 @@ void ss_audio_init(void) {
     load_sfx("act_card1",  "romfs:/audio/ui_titlecard_pt_1.pcm");
     load_sfx("act_card2",  "romfs:/audio/ui_titlecard_pt_2.pcm");
     load_sfx("needolin",   "romfs:/audio/needolin.pcm");
+    load_sfx("pickup",     "romfs:/audio/pickup.pcm");
+    load_sfx("voice_pebb", "romfs:/audio/voice_pebb.pcm");
+    load_sfx("voice_care", "romfs:/audio/voice_caretaker.pcm");
+    load_sfx("voice_pilg", "romfs:/audio/voice_pilgrim.pcm");
+    load_sfx("voice_druid","romfs:/audio/voice_druid.pcm");
+    load_sfx("voice_bell", "romfs:/audio/voice_bellshop.pcm");
+    load_sfx("voice_herm", "romfs:/audio/voice_hermit.pcm");
+    load_sfx("bug_cry1",   "romfs:/audio/bug_cry1.pcm");
+    load_sfx("bug_cry2",   "romfs:/audio/bug_cry2.pcm");
 }
 
 void ss_audio_stop_bgm(void) {
