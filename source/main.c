@@ -1088,6 +1088,25 @@ static bool room_load(Room *r, const char *id) {
             if (sscanf(tline, "%47s %f %f %f %f %d", rn, &x0, &y0, &x1, &y1, &kind) == 6)
                 r->hazards[r->nhazards++] = (HazardBox){ x0, y0, x1, y1, kind };
         }
+        // Carve safe landing margins for any hazard box overlapping a gate entry point (matches PC HazardRespawnMarker separation)
+        for (int gi = 0; gi < r->ngates; gi++) {
+            const Gate *g = &r->gates[gi];
+            if (!g->name[0]) continue;
+            for (int hi = 0; hi < r->nhazards; hi++) {
+                HazardBox *hz = &r->hazards[hi];
+                if (g->ex >= hz->x0 - 0.4f && g->ex <= hz->x1 + 0.4f &&
+                    g->ey >= hz->y0 - 0.4f && g->ey <= hz->y1 + 0.6f) {
+                    if (!strncmp(g->name, "right", 5) || fabsf(g->ex - hz->x1) < fabsf(g->ex - hz->x0)) {
+                        hz->x1 = g->ex - 2.2f;
+                    } else {
+                        hz->x0 = g->ex + 2.2f;
+                    }
+                    if (hz->x0 >= hz->x1) {
+                        hz->x0 = hz->x1 = hz->y0 = hz->y1 = -9999.0f;
+                    }
+                }
+            }
+        }
         tpos = 0;
         while (r->nupdrafts < MAX_UPDRAFTS && tc_next_match(&g_tcUpdrafts, &tpos, id, idLen, tline, sizeof tline)) {
             float x0, y0, x1, y1;
@@ -1939,8 +1958,20 @@ static void enter_room_gate(const char *id, const char *entryGate) {
             P.recoilT = 0.65f;
             P.facing = chosen;
         }
+    } else if (entryGate && (!strncmp(entryGate, "left", 4) || !strncmp(entryGate, "right", 5))) {
+        float aheadX = P.x + (float)newFacing * 1.5f;
+        int ax = (int)floorf(aheadX), ay = (int)floorf(P.y);
+        bool clearAhead = !hit_box(aheadX, P.y + 0.80f, 0.35f, 0.75f);
+        bool floorAhead = room_solid(&R, ax, ay - 1) || room_solid(&R, ax, ay - 2);
+        if (clearAhead && floorAhead) {
+            P.vx = (float)newFacing * 5.8f;
+            P.recoilVx = P.vx;
+            P.recoilT = 0.22f;
+        }
     }
-    // Hazard-safe entry nudge + brief entry invulnerability
+    // Universal room-entry grace invulnerability (matches PC HeroController.EnterScene)
+    if (P.invulnT < 0.75f) P.invulnT = 0.75f;
+    // Hazard-safe entry nudge fallback
     for (int hi = 0; hi < R.nhazards; hi++) {
         HazardBox *hz = &R.hazards[hi];
         if (P.x >= hz->x0 - 0.35f && P.x <= hz->x1 + 0.35f &&
@@ -1953,7 +1984,6 @@ static void enter_room_gate(const char *id, const char *entryGate) {
                 if (!hit_box(rx, P.y + 0.80f, 0.35f, 0.75f)) P.x = rx;
                 else if (!hit_box(lx, P.y + 0.80f, 0.35f, 0.75f)) P.x = lx;
             }
-            if (P.invulnT < 0.75f) P.invulnT = 0.75f;
             break;
         }
     }
