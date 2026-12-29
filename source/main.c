@@ -5303,6 +5303,18 @@ static void draw_top(void) {
             zh_draw_centered(hint, nx, groundY - 58.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
         }
     }
+    // Render Chapel Maid at bonetown entrance during the collapse/wakeup story sequence
+    if (!strcmp(R.id, "bonetown") &&
+        (!(g_storyFlags & STORY_BONETOWN_WEAK) || g_faintT > 0.0f || g_storyDlgStage > 0 ||
+         (D.open && (strstr(D.speaker, "侍女") || strstr(D.speaker, "Maid") || strstr(D.speaker, "Cuidadora"))))) {
+        int mfrm = ((int)(g_uiClock * 3.0f)) & 1;
+        int mfi = spr_named(&S_NPCS, mfrm ? "npc_1_1" : "npc_1_0");
+        if (mfi >= 0) {
+            float mx = (71.2f - cx) * PPU + TOP_W / 2.0f;
+            float mgy = (cy - 6.0f) * PPU + TOP_H / 2.0f;
+            spr_draw_z(&S_NPCS, mfi, mx, mgy + 4.0f, 0.62f, P.x > 71.2f);
+        }
+    }
     draw_drops(cx, cy);
 
     if (P.curAnim >= 0 && !(P.invulnT > 0 && ((int)(g_uiClock * 20.0f) & 1))) {
