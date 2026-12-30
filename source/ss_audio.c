@@ -16,7 +16,7 @@
 #define ATMOS_SAMPLES 2048
 #define SFX_CH0      2
 #define SFX_CHN      8
-#define MAX_SFX      96
+#define MAX_SFX      128
 
 typedef struct {
     char name[16];
@@ -161,7 +161,27 @@ void ss_audio_init(void) {
     load_sfx("h_hurt_0",   "romfs:/audio/h_hurt_0.pcm");
     load_sfx("h_hurt_1",   "romfs:/audio/h_hurt_1.pcm");
     load_sfx("h_hurt_2",   "romfs:/audio/h_hurt_2.pcm");
-    /* NPC voices (v_*) are loaded lazily on demand in ss_audio_sfx() to save boot time & RAM! */
+    /* Core Combat, Movement, Currency, & Enemy Action SFX (preloaded for zero latency) */
+    load_sfx("sfx_rosary",    "romfs:/audio/sfx_rosary.pcm");
+    load_sfx("sfx_shard",     "romfs:/audio/sfx_shard.pcm");
+    load_sfx("sfx_step_moss", "romfs:/audio/sfx_step_moss.pcm");
+    load_sfx("sfx_step_bone", "romfs:/audio/sfx_step_bone.pcm");
+    load_sfx("sfx_step_bell", "romfs:/audio/sfx_step_bell.pcm");
+    load_sfx("sfx_step_met",  "romfs:/audio/sfx_step_met.pcm");
+    load_sfx("sfx_wjump",     "romfs:/audio/sfx_wjump.pcm");
+    load_sfx("sfx_cloak",     "romfs:/audio/sfx_cloak.pcm");
+    load_sfx("sfx_parry",     "romfs:/audio/sfx_parry.pcm");
+    load_sfx("sfx_chg_rdy",   "romfs:/audio/sfx_chg_rdy.pcm");
+    load_sfx("sfx_chg_atk",   "romfs:/audio/sfx_chg_atk.pcm");
+    load_sfx("sfx_swim",      "romfs:/audio/sfx_swim.pcm");
+    load_sfx("sfx_lava",      "romfs:/audio/sfx_lava.pcm");
+    load_sfx("sfx_e_spit",    "romfs:/audio/sfx_e_spit.pcm");
+    load_sfx("sfx_e_dive",    "romfs:/audio/sfx_e_dive.pcm");
+    load_sfx("sfx_e_charge",  "romfs:/audio/sfx_e_charge.pcm");
+    load_sfx("sfx_e_spike",   "romfs:/audio/sfx_e_spike.pcm");
+    load_sfx("sfx_e_boom",    "romfs:/audio/sfx_e_boom.pcm");
+    load_sfx("sfx_clang",     "romfs:/audio/sfx_clang.pcm");
+    /* UI/NPC voices (v_*, sfx_wish_*, sfx_bench, sfx_chest, sfx_lever, sfx_toll, sfx_shop, sfx_map_*) load lazily on demand! */
 }
 
 void ss_audio_stop_bgm(void) {
@@ -294,7 +314,8 @@ void ss_audio_sfx(const char *name) {
     if (!clip) {
         if (g_nSfx >= MAX_SFX) {
             for (int i = 0; i < g_nSfx; i++) {
-                if (g_sfx[i].name[0] == 'v' && g_sfx[i].name[1] == '_') {
+                if ((g_sfx[i].name[0] == 'v' && g_sfx[i].name[1] == '_') ||
+                    !strncmp(g_sfx[i].name, "sfx_wish_", 9)) {
                     if (g_sfx[i].pcm) linearFree(g_sfx[i].pcm);
                     memmove(&g_sfx[i], &g_sfx[i + 1], (size_t)(g_nSfx - i - 1) * sizeof(SfxClip));
                     g_nSfx--;

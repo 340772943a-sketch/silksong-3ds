@@ -515,6 +515,9 @@ static u32   g_mapsOwnedMask = 0; /* bit i = owns map for region id i (0..15) */
 static float g_bugCryCd = 0.0f;   /* cooldown between ambient bug aggro/attack cries */
 static float g_hornetVoiceCd = 0.0f; /* cooldown between Hornet iconic battle cries */
 static int   g_hornetVoiceIdx = 0;
+static float g_stepCd = 0.0f;        /* terrain-aware running footstep cadence */
+static bool  g_wasFloating = false;
+static bool  g_chgRdyPlayed = false;
 
 /* Authentic Silksong Quests / Wishes, Economy, & Bellhome State */
 static u32   g_questsAccepted  = 0; /* bitmask of accepted quests (0..11) */
@@ -2398,7 +2401,7 @@ typedef struct {
 } WishBoardDef;
 
 static const WishBoardDef WISH_BOARDS[] = {
-    { "bonetown",     285.6f, 6.0f, "骸底镇祈愿墙",   "Bone Bottom Wish Wall", "Muro de Deseos (Hueso)" },
+    { "bonetown",     262.0f, 6.0f, "骸底镇祈愿墙",   "Bone Bottom Wish Wall", "Muro de Deseos (Hueso)" },
     { "belltown",      49.0f, 6.0f, "钟心镇祈愿墙",   "Bellhart Wish Wall",    "Muro de Deseos (Campana)" },
     { "song_enclave",  71.8f, 6.0f, "圣歌盟地祈愿墙", "Songclave Wish Wall",   "Muro de Deseos (Canto)" },
 };
@@ -2505,7 +2508,7 @@ static void trigger_quest_banner(int kind, const char *title, const char *sub) {
     g_questBannerT = 3.6f;
     snprintf(g_questBannerTitle, sizeof g_questBannerTitle, "%s", title ? title : "");
     snprintf(g_questBannerSub, sizeof g_questBannerSub, "%s", sub ? sub : "");
-    ss_audio_sfx(kind == 2 ? "act_card1" : "pickup");
+    ss_audio_sfx((kind == 2 || kind == 4) ? "sfx_wish_done" : "sfx_wish_new");
     burst_parts(P.x, P.y + 1.2f, 18, 5.5f, 0.55f, 2.8f, -2.5f, 255, 232, 165);
 }
 
@@ -2642,6 +2645,8 @@ static void quests_check_auto(void) {
     /* Auto-complete Main Story quests when their flags trigger */
     if ((g_storyFlags & STORY_CITADEL_ARRIVE) && !(g_questsCompleted & (1u << 0))) quest_complete(0);
     if ((g_storyFlags & STORY_ENDING_A) && !(g_questsCompleted & (1u << 1))) quest_complete(1);
+    /* Wait until any active Wish banner finishes before popping an Achievement toast! */
+    if (g_questBannerT > 0.0f) return;
     /* Achievement checks */
     if (g_questsCompleted != 0) ach_unlock(0);
     int qcnt = 0; for (int i = 0; i < NUM_QUESTS; i++) if (g_questsCompleted & (1u << i)) qcnt++;
@@ -3063,7 +3068,7 @@ static bool shop_buy(int idx) {
         g_mapsOwnedMask |= (1u << aid);
         if (aid == 1) g_mapsOwnedMask |= (1u << 0);
         g_currencyT = 3.0f;
-        ss_audio_sfx("pickup");
+        ss_audio_sfx("sfx_map_upd");
         snprintf(g_shopMsg, sizeof g_shopMsg,
                  (g_lang == LANG_ZH) ? "已购得地图：%s" : (g_lang == LANG_ES ? "Mapa adquirido: %s" : "Map acquired: %s"),
                  region_name_loc(aid));
@@ -3086,7 +3091,7 @@ static bool shop_buy(int idx) {
         it->bought++;
         P.rosaries += 120;
         g_currencyT = 3.0f;
-        ss_audio_sfx("pickup");
+        ss_audio_sfx("sfx_shop");
         snprintf(g_shopMsg, sizeof g_shopMsg,
                  (g_lang == LANG_ZH) ? "斯克朗奇鉴定了古遗物！+120 念珠 (累计 %d)" : "Relic appraised! +120 Rosaries (%d sold)",
                  g_relicsSold);
@@ -3104,7 +3109,7 @@ static bool shop_buy(int idx) {
         it->bought++;
         P.rosaries += 45;
         g_currencyT = 3.0f;
-        ss_audio_sfx("pickup");
+        ss_audio_sfx("sfx_shop");
         if (it->bought >= 3 && !(g_specialCharms & (1u << 0))) {
             g_specialCharms |= (1u << 0);
             snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
@@ -3527,12 +3532,12 @@ static void update_drops(float dt) {
                     P.rosaries += d->val;
                     g_currencyT = 4.0f;
                     vfx_spawn("rflash_", 3, d->x, d->y, 0.24f, 0.72f, 1.05f, false, true);
-                    ss_audio_sfx("land");
+                    ss_audio_sfx("sfx_rosary");
                 } else if (d->kind == 4) {
                     P.shards += d->val;
                     g_currencyT = 4.0f;
                     vfx_spawn("rflash_", 3, d->x, d->y, 0.24f, 0.65f, 0.95f, false, true);
-                    ss_audio_sfx("land");
+                    ss_audio_sfx("sfx_shard");
                 } else if (d->kind == 5) {
                     unlock_pickup_kind("moss_berry");
                     spawn_wave_fx(P.x, P.y + 0.9f, 1.4f);
@@ -3953,7 +3958,7 @@ static void update_enemies(float dt) {
                         bool lob = (strstr(e->name, "Bomber") || strstr(e->name, "Bell"));
                         if (lob) spawn_eshot(e->x, e->y, (dx / dd) * 8.5f, 7.5f, 22.0f);
                         else     spawn_eshot(e->x, e->y, (dx / dd) * 11.0f, (dy / dd) * 11.0f, 0.0f);
-                        ss_audio_sfx("dash");
+                        ss_audio_sfx("sfx_e_spit");
                         e->state = 0; e->timer = 1.65f;
                     }
                 }
@@ -3978,7 +3983,7 @@ static void update_enemies(float dt) {
                         float dd = dist > 0.4f ? dist : 1.0f;
                         e->vx = (dx / dd) * 14.0f;
                         e->vy = (dy / dd) * 11.5f;
-                        ss_audio_sfx("dash");
+                        ss_audio_sfx("sfx_e_dive");
                     }
                 } else if (e->state == 3) {
                     e->vy += 12.0f * dt;
@@ -4018,7 +4023,7 @@ static void update_enemies(float dt) {
                     e->state = 3; e->timer = 0.65f;
                     e->vx = 0.0f;
                     e->vy = -17.5f;
-                    ss_audio_sfx("dash");
+                    ss_audio_sfx("sfx_e_dive");
                 }
             } else if (e->state == 3) {
                 float ny = e->y + e->vy * dt;
@@ -4101,7 +4106,7 @@ static void update_enemies(float dt) {
                     if (e->timer <= 0) {
                         e->state = 2; e->timer = 0.28f;
                         e->vx = e->facing * 14.5f;
-                        ss_audio_sfx("dash");
+                        ss_audio_sfx("sfx_e_spike");
                         burst_parts(e->x + e->facing * 0.8f, e->y + 0.4f, 6, 5.5f, 0.22f, 2.2f, 0.0f, 255, 240, 210);
                     }
                 } else if (e->state == 2) {
@@ -4121,7 +4126,7 @@ static void update_enemies(float dt) {
                         if (e->timer <= 0) {
                             float dd = dist > 0.4f ? dist : 1.0f;
                             spawn_eshot(e->x + e->facing * 0.6f, e->y + 0.5f, (dx / dd) * 10.5f, 5.2f, 16.0f);
-                            ss_audio_sfx("dash");
+                            ss_audio_sfx("sfx_e_spit");
                             e->state = 0; e->timer = 1.60f;
                         }
                     }
@@ -4148,7 +4153,7 @@ static void update_enemies(float dt) {
                     if (e->timer <= 0) {
                         e->state = 2; e->timer = 0.85f;
                         e->vx = e->facing * (isThumper ? 13.5f : 15.0f);
-                        ss_audio_sfx("dash");
+                        ss_audio_sfx("sfx_e_charge");
                         burst_parts(e->x - e->facing * 0.6f, e->y - 0.1f, 8, 6.0f, 0.28f, 2.4f, 6.0f, 215, 208, 190);
                     }
                 } else if (e->state == 2) {
@@ -4296,7 +4301,7 @@ static void update_enemies(float dt) {
                     e->vx = dir * swoopSpd * phMul;
                     e->vy = (swoopY - e->y) * (3.2f * phMul);
                     if (e->vy > -7.0f && e->y > swoopY + 0.6f) e->vy = -10.5f * phMul;
-                    ss_audio_sfx("dash");
+                    ss_audio_sfx("sfx_e_dive");
                 }
             } else if (e->state == 2) { // Swoop Dive & Floor Skim
                 float nx = e->x + e->vx * dt;
@@ -4446,7 +4451,7 @@ static void update_enemies(float dt) {
         }
         if (slashing && fabsf(s->x - (P.x + P.facing * 1.4f)) < 2.2f && fabsf(s->y - (P.y + 0.9f)) < 1.8f) {
             s->active = false;
-            ss_audio_sfx("hit");
+            ss_audio_sfx("sfx_parry");
             burst_parts(s->x, s->y, 8, 7.0f, 0.28f, 2.2f, 2.0f, 255, 250, 230);
             continue;
         }
@@ -4713,12 +4718,18 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
     if (P.hasChargeSlash) {
         if (slashHeld) {
             P.chargeT += FIXED_DT;
+            if (P.chargeT >= 0.55f && !g_chgRdyPlayed) {
+                g_chgRdyPlayed = true;
+                ss_audio_sfx("sfx_chg_rdy");
+            }
         } else {
             if (P.prevSlashHeld && P.chargeT >= 0.55f) triggerChargeRelease = true;
             P.chargeT = 0.0f;
+            g_chgRdyPlayed = false;
         }
     } else {
         P.chargeT = 0.0f;
+        g_chgRdyPlayed = false;
     }
     P.prevSlashHeld = slashHeld;
 
@@ -4728,7 +4739,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         if (upHeld) play_anim("UpSlash", true);
         else if (downHeld && !P.onGround) play_anim("DownSpike", true);
         else play_anim((P.swingId & 1) ? "Slash" : "SlashAlt", true);
-        ss_audio_sfx("slash");
+        ss_audio_sfx(triggerChargeRelease ? "sfx_chg_atk" : "slash");
         if (triggerChargeRelease) hornet_battle_cry(true);
         else if ((P.swingId % 3) == 0) hornet_battle_cry(false);
 #ifdef __HOST__
@@ -4753,7 +4764,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                     P.vy = 17.5f;
                     P.airJumps = maxAirJumps;
                     P.jumping = false;
-                    ss_audio_sfx("hit");
+                    ss_audio_sfx("sfx_parry");
                     burst_parts(dpx, hz->y1 + 0.1f, 10, 6.0f, 0.25f, 2.2f, 10.0f, 255, 252, 235);
                     break;
                 }
@@ -4777,7 +4788,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                             float vx = (k - 3) * 2.4f + (frand01() - 0.5f) * 1.2f;
                             spawn_drop_val(0, m->x, m->y + 0.5f, vx, 9.5f + (k & 1) * 3.0f, 5);
                         }
-                        ss_audio_sfx("bind");
+                        ss_audio_sfx("sfx_chest");
                         show_col_msg("chest_opened",
                             (g_lang == LANG_ZH) ? "开启宝箱" : (g_lang == LANG_ES ? "Cofre abierto" : "Chest Opened"),
                             "+35");
@@ -4794,7 +4805,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                             }
                         }
                         if (bestB >= 0) R.barriers[bestB].broken = true;
-                        ss_audio_sfx("bind");
+                        ss_audio_sfx("sfx_lever");
                         snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "机关已触发！" : (g_lang == LANG_ES ? "¡Palanca activada!" : "Lever activated!"));
                         g_shopMsgT = 2.2f;
                     } else if (m->kind == 4) {
@@ -4878,7 +4889,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                 P.vx = -P.wallDir * SS_WJ_KICKOFF * 0.55f;
                 P.facing = -P.wallDir;
                 P.onWall = false; P.wallClingCd = SS_WALLCLING_CD;
-                ss_audio_sfx("jump");
+                ss_audio_sfx("sfx_wjump");
 #ifdef __HOST__
                 HMET.jumps++;
 #endif
@@ -4907,7 +4918,26 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             P.vy -= grav * FIXED_DT;
         }
 
-        if (canFloat && jumpHeld && P.vy < SS_FLOAT_SPEED) P.vy = SS_FLOAT_SPEED;
+        bool nowFloat = (canFloat && jumpHeld && P.vy < SS_FLOAT_SPEED);
+        if (nowFloat) {
+            P.vy = SS_FLOAT_SPEED;
+            if (!g_wasFloating) ss_audio_sfx("sfx_cloak");
+        }
+        g_wasFloating = nowFloat;
+        if (P.onGround && fabsf(P.vx) > 2.2f && P.dashT <= 0) {
+            g_stepCd -= FIXED_DT;
+            if (g_stepCd <= 0.0f) {
+                g_stepCd = 0.27f;
+                int aid = room_region_id(R.id);
+                const char *st = (aid == 0 || aid == 2 || aid == 6 || aid == 14) ? "sfx_step_moss"
+                               : (aid == 1 || aid == 3 || aid == 12)             ? "sfx_step_bone"
+                               : (aid == 7 || aid == 5)                          ? "sfx_step_bell"
+                                                                                 : "sfx_step_met";
+                ss_audio_sfx(st);
+            }
+        } else {
+            g_stepCd = 0.08f;
+        }
         if (P.onWall && P.vy < SS_WALLSLIDE_MAX) P.vy = SS_WALLSLIDE_MAX;
         if (P.vy < -SS_MAX_FALL) P.vy = -SS_MAX_FALL;
         if (!P.onGround && P.vy < -6.0f) P.fallTime += FIXED_DT;
@@ -5007,7 +5037,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                 b->hp--;
                 b->flashT = 0.14f;
                 g_shakeT = 0.09f;
-                ss_audio_sfx("hit");
+                ss_audio_sfx(b->hp <= 0 ? "sfx_e_boom" : "sfx_clang");
                 float bx = (b->x0 + b->x1) * 0.5f, by = fminf(fmaxf(P.y + 1.0f, b->y0 + 0.5f), b->y1 - 0.5f);
                 if (b->kind == 0) burst_parts(bx, by, b->hp <= 0 ? 22 : 10, 7.5f, 0.45f, 3.0f, 12.0f, 115, 195, 75);
                 else              burst_parts(bx, by, b->hp <= 0 ? 22 : 10, 7.5f, 0.45f, 3.0f, 14.0f, 210, 205, 195);
@@ -5192,7 +5222,10 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         WaterBox *wb = &R.waters[i];
         if (P.x >= wb->x0 && P.x <= wb->x1 && P.y >= wb->y0 - 0.5f && P.y <= wb->y1 - 0.15f) {
             P.inWater = true;
-            if (!wasInWater) vfx_spawn("water_splash", 1, P.x, wb->y1 + 0.15f, 0.36f, 0.65f, 1.20f, false, false);
+            if (!wasInWater) {
+                vfx_spawn("water_splash", 1, P.x, wb->y1 + 0.15f, 0.36f, 0.65f, 1.20f, false, false);
+                ss_audio_sfx("sfx_swim");
+            }
             P.inWater = true;
             if (P.vy <= 0.5f) {
                 float targetY = wb->y1 - 0.85f + sinf(g_uiClock * 4.5f) * 0.04f;
@@ -5260,7 +5293,8 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                                              (g_lang == LANG_ZH) ? "可返回钟心镇祈愿墙重新接取" : "Re-accept at Bellhart Wish Wall");
                     }
                 }
-                ss_audio_sfx(magmaWard ? "hit" : "hurt");
+                ss_audio_sfx(magmaWard ? "sfx_clang" : (hz->kind ? "sfx_lava" : "hurt"));
+                if (!magmaWard) hornet_hurt_cry();
                 burst_parts(P.x, P.y + 0.6f, 12, 6.0f, 0.35f, 2.5f, 8.0f, hz->kind ? 255 : 230, hz->kind ? 120 : 230, hz->kind ? 40 : 240);
                 if (P.hp <= 0) {
                     P.hp = 0; P.dying = true; P.deathT = 0.85f;
@@ -6246,7 +6280,8 @@ static void draw_top(void) {
         } else {
             ui_draw_sc("map_pin", nx, ny, 0.85f);
         }
-        if (fabsf(P.x - st->x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f && !D.open && !g_shopOpen) {
+        if (fabsf(P.x - st->x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f &&
+            !D.open && !g_shopOpen && !g_wishWallOpen && !g_menuOpen && !g_bellhomeDeskOpen && !g_tubeOpen && !g_subOpen && !g_pauseOpen) {
             const char *hint = NPCS[i].isShop
                 ? ((g_lang == LANG_ZH) ? "↑ 对话 · [X] 商店" : (g_lang == LANG_ES ? "↑ Hablar · [X] Tienda" : "↑ Talk · [X] Shop"))
                 : ((g_lang == LANG_ZH) ? "↑ 对话" : (g_lang == LANG_ES ? "↑ Hablar" : "↑ Talk"));
@@ -6526,19 +6561,25 @@ static void draw_top(void) {
         u32 rimC = isAch  ? C2D_Color32(160, 238, 255, al)
                  : isDone ? C2D_Color32(255, 222, 128, al)
                  : isWarn ? C2D_Color32(255, 120, 120, al)
-                          : C2D_Color32(226, 212, 186, al);
-        C2D_DrawRectSolid(TOP_W * 0.5f - 122.0f, by, 0.87f, 244.0f, 44.0f, bgC);
-        C2D_DrawRectSolid(TOP_W * 0.5f - 122.0f, by, 0.875f, 244.0f, 1.5f, rimC);
-        C2D_DrawRectSolid(TOP_W * 0.5f - 122.0f, by + 42.5f, 0.875f, 244.0f, 1.5f, rimC);
-        ui_draw_sc_z("inv_divider", TOP_W * 0.5f, by + 1.0f, 1.15f, 0.88f);
-        ui_draw_sc_z(isDone ? "tool_ring" : "inv_rosary", TOP_W * 0.5f - 104.0f, by + 22.0f, 0.64f, 0.88f);
+                          : C2D_Color32(236, 220, 192, al);
+        float bx0 = TOP_W * 0.5f - 134.0f;
+        draw_glow(TOP_W * 0.5f, by + 26.0f, 0.865f, 1.35f, isDone ? 255 : (isAch ? 140 : 230), isDone ? 205 : (isAch ? 225 : 210), isDone ? 110 : 245, (u8)(a * 88.0f));
+        C2D_DrawRectSolid(bx0, by, 0.87f, 268.0f, 52.0f, bgC);
+        C2D_DrawRectSolid(bx0, by, 0.875f, 268.0f, 1.5f, rimC);
+        C2D_DrawRectSolid(bx0, by + 50.5f, 0.875f, 268.0f, 1.5f, rimC);
+        C2D_DrawRectSolid(bx0, by, 0.875f, 1.5f, 52.0f, rimC);
+        C2D_DrawRectSolid(bx0 + 266.5f, by, 0.875f, 1.5f, 52.0f, rimC);
+        ui_draw_sc_z("inv_divider", TOP_W * 0.5f, by + 1.0f, 1.24f, 0.88f);
+        ui_draw_sc_z("inv_divider", TOP_W * 0.5f, by + 51.0f, 1.24f, 0.88f);
+        ui_draw_sc_z(isDone ? "tool_ring" : "inv_rosary", bx0 + 20.0f, by + 26.0f, 0.72f, 0.88f);
+        ui_draw_sc_z(isDone ? "tool_ring" : "inv_rosary", bx0 + 248.0f, by + 26.0f, 0.72f, 0.88f);
         const char *hdr = isAch  ? ((g_lang == LANG_ZH) ? "★ 成 就 解 锁 ★" : "★ ACHIEVEMENT ★")
-                        : isDone ? ((g_lang == LANG_ZH) ? "✦ 祈 愿 达 成 ✦" : "✦ WISH GRANTED ✦")
-                        : isWarn ? ((g_lang == LANG_ZH) ? "✕ 祈 愿 变 动 ✕" : "✕ WISH UPDATE ✕")
-                                 : ((g_lang == LANG_ZH) ? "✦ 新 祈 愿 ✦" : "✦ NEW WISH ✦");
-        zh_draw_centered(hdr, TOP_W * 0.5f, by + 3.0f, 0.34f, rimC);
-        zh_draw_centered(g_questBannerTitle, TOP_W * 0.5f, by + 15.0f, 0.48f, C2D_Color32(255, 250, 238, al));
-        if (g_questBannerSub[0]) zh_draw_centered(g_questBannerSub, TOP_W * 0.5f, by + 30.0f, 0.32f, C2D_Color32(226, 214, 192, al));
+                        : isDone ? ((g_lang == LANG_ZH) ? "◆ 祈 愿 达 成 ◆" : "◆ WISH GRANTED ◆")
+                        : isWarn ? ((g_lang == LANG_ZH) ? "× 祈 愿 变 动 ×" : "× WISH UPDATE ×")
+                                 : ((g_lang == LANG_ZH) ? "◆ 新 祈 愿 ◆" : "◆ NEW WISH ◆");
+        zh_draw_centered(hdr, TOP_W * 0.5f, by + 5.0f, 0.36f, rimC);
+        zh_draw_centered(g_questBannerTitle, TOP_W * 0.5f, by + 18.0f, 0.50f, C2D_Color32(255, 250, 238, al));
+        if (g_questBannerSub[0]) zh_draw_centered(g_questBannerSub, TOP_W * 0.5f, by + 35.0f, 0.33f, C2D_Color32(226, 214, 192, al));
     }
 
     // SELECT overlay: Authentic 5-tab Silksong Menu (Inventory / Crests / Wishes / Map / Journal)
@@ -7915,6 +7956,16 @@ int main(void) {
         if (rsEnv && *rsEnv) { P.rosaries = atoi(rsEnv); g_currencyT = 5.0f; }
         const char *sfEnv = getenv("SS_STORY_FLAGS");
         if (sfEnv && *sfEnv) g_storyFlags = (u32)strtoul(sfEnv, NULL, 0);
+        const char *lgEnv = getenv("SS_LANG");
+        if (lgEnv && *lgEnv) ss_lang_set((SsLang)atoi(lgEnv));
+        const char *twEnv = getenv("SS_TRIGGER_WISH");
+        if (twEnv && atoi(twEnv) == 1) {
+            quest_accept(2);
+        } else if (twEnv && atoi(twEnv) == 2) {
+            g_mossBerries = 3;
+            quest_accept(2);
+            quest_complete(2);
+        }
         const char *st = getenv("SS_START");
         if (st && *st) {
             char rm[40]; float sx = 0, sy = 0;
@@ -8373,7 +8424,7 @@ int main(void) {
                     }
                 }
             } else {
-                if (down & KEY_SELECT) g_menuOpen = !g_menuOpen;
+                if (down & KEY_SELECT) { g_menuOpen = !g_menuOpen; ss_audio_sfx("sfx_map_open"); }
                 if (g_menuOpen) {
                     if (down & KEY_L) { g_menuTab = (g_menuTab + 4) % 5; ss_audio_sfx("hit"); }
                     if (down & KEY_R) { g_menuTab = (g_menuTab + 1) % 5; ss_audio_sfx("hit"); }
@@ -8588,7 +8639,7 @@ int main(void) {
                                         }
                                     }
                                     save_bench_store(R.id, R.benches[i].x, R.benches[i].y);
-                                    ss_audio_sfx("bind");
+                                    ss_audio_sfx("sfx_bench");
 #ifdef __HOST__
                                     HMET.benchesRested++;
 #endif
@@ -8613,7 +8664,7 @@ int main(void) {
                                             char mk[32]; snprintf(mk, sizeof mk, "mech_%d", m->kind);
                                             pickup_mark_collected(R.id, mk, m->x, m->y);
                                             P.hp = P.maxHp; P.silk = P.silkMax;
-                                            ss_audio_sfx("bind");
+                                            ss_audio_sfx("sfx_toll");
                                             snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "投币机已激活！" : (g_lang == LANG_ES ? "¡Peaje activado!" : "Toll paid!"));
                                         } else {
                                             snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "念珠不足 (需要 30)" : (g_lang == LANG_ES ? "Faltan rosarios (30)" : "Need 30 Rosaries"));
@@ -8679,7 +8730,7 @@ int main(void) {
                                     g_wishWallBoard = wb;
                                     g_wishWallSel = wishwall_first_idx(wb);
                                     g_wishWallOpen = true;
-                                    ss_audio_sfx("hit");
+                                    ss_audio_sfx("sfx_wish_brd");
                                     acted = true;
                                     break;
                                 }
