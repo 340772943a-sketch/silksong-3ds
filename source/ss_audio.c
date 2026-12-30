@@ -13,7 +13,7 @@
 #define BGM_SAMPLES  4096
 #define SFX_CH0      2
 #define SFX_CHN      8
-#define MAX_SFX      32
+#define MAX_SFX      48
 
 typedef struct {
     char name[16];
@@ -101,14 +101,34 @@ void ss_audio_init(void) {
     load_sfx("act_card2",  "romfs:/audio/ui_titlecard_pt_2.pcm");
     load_sfx("needolin",   "romfs:/audio/needolin.pcm");
     load_sfx("pickup",     "romfs:/audio/pickup.pcm");
-    load_sfx("voice_pebb", "romfs:/audio/voice_pebb.pcm");
-    load_sfx("voice_care", "romfs:/audio/voice_caretaker.pcm");
-    load_sfx("voice_pilg", "romfs:/audio/voice_pilgrim.pcm");
-    load_sfx("voice_druid","romfs:/audio/voice_druid.pcm");
-    load_sfx("voice_bell", "romfs:/audio/voice_bellshop.pcm");
-    load_sfx("voice_herm", "romfs:/audio/voice_hermit.pcm");
     load_sfx("bug_cry1",   "romfs:/audio/bug_cry1.pcm");
     load_sfx("bug_cry2",   "romfs:/audio/bug_cry2.pcm");
+    load_sfx("v_pebb_0",   "romfs:/audio/v_pebb_0.pcm");
+    load_sfx("v_pebb_1",   "romfs:/audio/v_pebb_1.pcm");
+    load_sfx("v_pebb_2",   "romfs:/audio/v_pebb_2.pcm");
+    load_sfx("v_cm_0",     "romfs:/audio/v_cm_0.pcm");
+    load_sfx("v_cm_1",     "romfs:/audio/v_cm_1.pcm");
+    load_sfx("v_cm_2",     "romfs:/audio/v_cm_2.pcm");
+    load_sfx("v_shakra_0", "romfs:/audio/v_shakra_0.pcm");
+    load_sfx("v_shakra_1", "romfs:/audio/v_shakra_1.pcm");
+    load_sfx("v_shakra_2", "romfs:/audio/v_shakra_2.pcm");
+    load_sfx("v_pilg_0",   "romfs:/audio/v_pilg_0.pcm");
+    load_sfx("v_pilg_1",   "romfs:/audio/v_pilg_1.pcm");
+    load_sfx("v_pilg_2",   "romfs:/audio/v_pilg_2.pcm");
+    load_sfx("v_druid_0",  "romfs:/audio/v_druid_0.pcm");
+    load_sfx("v_druid_1",  "romfs:/audio/v_druid_1.pcm");
+    load_sfx("v_druid_2",  "romfs:/audio/v_druid_2.pcm");
+    load_sfx("v_bell_0",   "romfs:/audio/v_bell_0.pcm");
+    load_sfx("v_bell_1",   "romfs:/audio/v_bell_1.pcm");
+    load_sfx("v_bell_2",   "romfs:/audio/v_bell_2.pcm");
+    load_sfx("v_herm_0",   "romfs:/audio/v_herm_0.pcm");
+    load_sfx("v_herm_1",   "romfs:/audio/v_herm_1.pcm");
+    load_sfx("v_herm_2",   "romfs:/audio/v_herm_2.pcm");
+    load_sfx("v_forge_0",  "romfs:/audio/v_forge_0.pcm");
+    load_sfx("v_forge_1",  "romfs:/audio/v_forge_1.pcm");
+    load_sfx("v_forge_2",  "romfs:/audio/v_forge_2.pcm");
+    load_sfx("v_hornet_0", "romfs:/audio/v_hornet_0.pcm");
+    load_sfx("v_hornet_1", "romfs:/audio/v_hornet_1.pcm");
 }
 
 void ss_audio_stop_bgm(void) {

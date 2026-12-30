@@ -33,22 +33,22 @@ AA_DIR = os.path.join(GAME_DIR, "Hollow Knight Silksong_Data", "StreamingAssets"
 
 # (idx, bundle, collection, idle_prefs, talk_prefs, walk_prefs_or_None, target_h, flip_default_to_right)
 NPC_SPECS = [
-    (0,  "tk2dcollections_assets_areabone.bundle",      "Fixer Pilgrim Cln",      ("Fixer_idle_stand_right", "Fixer_Pilgrim_talk_idle"), ("Fixer_Pilgrim_talk_idle", "Fixer_idle_sing"), None, 46, False),
-    (1,  "tk2dcollections_assets_areasong.bundle",      "Sherma Caretaker Cln",   ("idle", "antic"),                                       ("sing", "caretaker_sherma_listen"),            ("idle", "turn"), 44, False),
-    (2,  "tk2dcollections_assets_areabone.bundle",      "Bonetown Resident Cln",  ("WP_look_right", "WP_look_idle"),                       ("WP_talk_right", "WP_sing"),                   ("WP_look_idle", "WP_look_right"), 44, False),
-    (3,  "tk2dcollections_assets_areamoss.bundle",      "Moss Creep Cln",         ("Creep_idle", "Creep_"),                                ("Creep_talk", "Creep_shake_sing"),             None, 38, False),
-    (4,  "tk2dcollections_assets_areabell.bundle",      "Belltown Shop Cln",      ("belltown_shop_standard", "belltown_shop"),             ("belltown_shop_sing", "belltown_shop_standard"), None, 46, False),
-    (5,  "tk2dcollections_assets_areabell.bundle",      "Bell Hermit Cln",        ("Bell_Hermit_Sing", "BH_shake", "bell_hermit"),         ("Bell_Hermit_Sing", "BH_shake"),               None, 46, False),
+    (0,  "tk2dcollections_assets_areamoss.bundle",      "Bonechurch Shopkeep Cln",("Bonechurch_shopkeep", ""),                               ("Bonechurch_shopkeep_sing", "Bonechurch_shopkeep"), None, 48, False),
+    (1,  "tk2dcollections_assets_areabone.bundle",      "Fixer Pilgrim Cln",      ("Fixer_idle_stand_right", "Fixer_Pilgrim_talk_idle"),     ("Fixer_Pilgrim_talk_idle", "Fixer_idle_sing"),  None, 46, False),
+    (2,  "tk2dcollections_assets_areabone.bundle",      "Bonetown Resident Cln",  ("WP_look_right", "WP_look_idle"),                           ("WP_talk_right", "WP_sing"),                    ("WP_look_idle", "WP_look_right"), 44, False),
+    (3,  "tk2dcollections_assets_areamoss.bundle",      "Moss Creep Cln",         ("Creep_idle", "Creep_"),                                    ("Creep_talk", "Creep_shake_sing"),              None, 38, False),
+    (4,  "tk2dcollections_assets_areabell.bundle",      "Belltown Shop Cln",      ("belltown_shop_standard", "belltown_shop"),                 ("belltown_shop_sing", "belltown_shop_standard"),None, 46, False),
+    (5,  "tk2dcollections_assets_areabell.bundle",      "Belltown Greeter Cln",   ("belltown_greeter_idle", "belltown_greeter_antic"),         ("belltown_greeter_wave", "belltown_greeter_sing"), ("belltown_greeter_walk", "belltown_greeter_idle"), 46, False),
     (6,  "tk2dcollections_assets_areadocks.bundle",     "Forge Daughter Cln",     ("idle_look_right_loop", "antic"),                       ("talk_idle", "sing"),                          None, 48, False),
     (7,  "tk2dcollections_assets_areasong.bundle",      "Song Administrator Cln", ("rest", "antic"),                                       ("antic", "rest"),                              None, 48, True),
     (8,  "tk2dcollections_assets_arealibrary.bundle",   "Librarian Cln",          ("L_idle", "t1_idle"),                                   ("sing", "L_idle"),                             ("t1_move", "L_idle"), 48, True),
     (9,  "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Boatbug Cln",        ("BB_boat_idle", "BB_into_boat_idle"),                   ("BB_left_talk", "BB_boat_sing"),               None, 46, True),
     (10, "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Pirate Boss Cln",    ("PB_idle", "BPB_"),                                     ("BPB_back_turn_talk", "PB_idle"),              ("PB_walk", "PB_run", "PB_idle"), 50, False),
-    (11, "tk2dcollections_assets_mapper.bundle",        "Mapper Cln",             ("Mapper_Stand_look_idle_loop_right", "Mapper_stand_look"), ("Mapper_talk", "Mapper_sing"),              None, 52, False),
-    (12, "tk2dcollections_assets_mapper.bundle",        "Mapper Sit Cln",         ("mapper_sit", "mapper_sit_left_look"),                  ("mapper_sit_sing", "sit_sing"),                None, 46, False),
-    (13, "tk2dcollections_assets_areabell.bundle",      "Relic Dealer Cln",       ("observe", "rest_tail"),                                ("listen_talk", "sing"),                        ("rest_rummage", "observe"), 46, True),
-    (14, "tk2dcollections_assets_areabell.bundle",      "Pin Pilgrim Cln",        ("pin_pilgrim", ""),                                     ("pin_pilgrim", ""),                            None, 44, False),
-    (15, "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Shopkeeper Cln",     ("BS_sing", "BS_shake_tentacles", "BS_antic_shake"),     ("BS_sing_tentacles", "BS_sing"),               None, 48, False),
+    (11, "tk2dcollections_assets_areasong.bundle",      "Sherma Caretaker Cln",   ("idle", "antic"),                                           ("sing", "caretaker_sherma_listen"),             ("idle", "turn"), 44, False),
+    (12, "tk2dcollections_assets_mapper.bundle",        "Mapper Sit Cln",         ("mapper_sit", "mapper_sit_left_look"),                      ("mapper_sit_sing", "sit_sing"),                 None, 46, False),
+    (13, "tk2dcollections_assets_areabell.bundle",      "Relic Dealer Cln",       ("observe", "rest_tail"),                                    ("listen_talk", "sing"),                         ("rest_rummage", "observe"), 46, True),
+    (14, "tk2dcollections_assets_areabell.bundle",      "Plinney Inside Cln",     ("plinney_inside", ""),                                        ("plinney_into_sing", "plinney_inside"),         None, 46, False),
+    (15, "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Shopkeeper Cln",     ("BS_sing", "BS_shake_tentacles", "BS_antic_shake"),         ("BS_sing_tentacles", "BS_sing"),                None, 48, False),
 ]
 
 
