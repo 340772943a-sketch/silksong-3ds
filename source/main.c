@@ -111,8 +111,8 @@ int hk_zlib_uncompress(void *out, unsigned int *outLen, const void *src, unsigne
 #define SS_WALLSLIDE_STICK     0.15f
 #define SS_WALLCLING_CD        0.30f
 #define SS_WALLSLIDE_MAX       -5.5f
-#define SS_BIG_FALL_TIME       0.50f
-#define SS_HARD_LAND_TIME      0.67f
+#define SS_BIG_FALL_TIME       0.95f
+#define SS_HARD_LAND_TIME      0.55f
 #define SS_RECOIL_HOR_VEL      3.75f
 #define SS_DOWNSPIKE_REBOUND   20.0f
 
@@ -281,26 +281,40 @@ static void settings_load(void) {
 static void zh_font_init(const char *path) {
     g_zhFont = C2D_FontLoad(path);
 #ifdef __3DS__
+    if (!g_zhFont) {
+        u8 reg = CFG_REGION_USA;
+        if (R_SUCCEEDED(CFGU_SecureInfoGetRegion(&reg))) {
+            g_zhFont = C2D_FontLoadSystem((CFG_Region)reg);
+        }
+    }
     if (!g_zhFont) g_zhFont = C2D_FontLoadSystem(CFG_REGION_USA);
+    if (!g_zhFont) g_zhFont = C2D_FontLoadSystem(CFG_REGION_EUR);
+    if (!g_zhFont) g_zhFont = C2D_FontLoadSystem(CFG_REGION_JPN);
+    if (!g_zhFont) g_zhFont = C2D_FontLoadSystem(CFG_REGION_KOR);
 #endif
     g_txtDraw = C2D_TextBufNew(8192);
     g_txtMeasure = C2D_TextBufNew(512);
 }
 
+static inline void zh_parse(C2D_Text *t, C2D_TextBuf buf, const char *str) {
+    if (g_zhFont) C2D_TextFontParse(t, g_zhFont, buf, str);
+    else          C2D_TextParse(t, buf, str);
+}
+
 static void zh_draw(const char *str, float x, float y, float scale, u32 color) {
-    if (!g_zhFont || !g_txtDraw || !str || !*str) return;
+    if (!g_txtDraw || !str || !*str) return;
     float sc = scale * g_fontScale;
     C2D_Text t;
-    C2D_TextFontParse(&t, g_zhFont, g_txtDraw, str);
+    zh_parse(&t, g_txtDraw, str);
     C2D_TextOptimize(&t);
     C2D_DrawText(&t, C2D_WithColor, floorf(x), floorf(y), 0.90f, sc, sc, color);
 }
 
 static void zh_draw_centered(const char *str, float cx, float y, float scale, u32 color) {
-    if (!g_zhFont || !g_txtDraw || !str || !*str) return;
+    if (!g_txtDraw || !str || !*str) return;
     float sc = scale * g_fontScale;
     C2D_Text t;
-    C2D_TextFontParse(&t, g_zhFont, g_txtDraw, str);
+    zh_parse(&t, g_txtDraw, str);
     C2D_TextOptimize(&t);
     float w = 0, h = 0;
     C2D_TextGetDimensions(&t, sc, sc, &w, &h);
@@ -313,7 +327,7 @@ static void zh_draw_centered(const char *str, float cx, float y, float scale, u3
 
 // UTF-8 word/CJK line wrapper using dedicated g_txtMeasure buffer (ZERO overflow!)
 static void zh_draw_wrapped(const char *str, float x, float y, float maxW, float scale, float lineH, u32 color) {
-    if (!g_zhFont || !g_txtDraw || !g_txtMeasure || !str || !*str) return;
+    if (!g_txtDraw || !g_txtMeasure || !str || !*str) return;
     float sc = scale * g_fontScale;
     float lh = lineH * (g_fontScale > 1.0f ? g_fontScale : 1.0f);
     char line[256];
@@ -339,7 +353,7 @@ static void zh_draw_wrapped(const char *str, float x, float y, float maxW, float
         li += clen; line[li] = 0;
         C2D_TextBufClear(g_txtMeasure);
         C2D_Text t; float w = 0, h = 0;
-        C2D_TextFontParse(&t, g_zhFont, g_txtMeasure, line);
+        zh_parse(&t, g_txtMeasure, line);
         C2D_TextGetDimensions(&t, sc, sc, &w, &h);
         if (w > maxW && li > clen) {
             int cut = li - clen;
@@ -517,11 +531,34 @@ static int   g_questTabSel      = 0;
 
 /* Animated "New Wish / Wish Granted" HUD Banner */
 static float g_questBannerT     = 0.0f;
-static int   g_questBannerKind  = 0; /* 1=Accepted, 2=Completed, 3=Updated */
+static int   g_questBannerKind  = 0; /* 1=Accepted, 2=Completed, 3=Updated, 4=Achievement */
 static char  g_questBannerTitle[96] = "";
 static char  g_questBannerSub[96]   = "";
 static void  quests_on_enter_room(const char *id);
 static void  quests_check_auto(void);
+
+/* Multi-Network Fast Travel (Ventrica Tubes + Bay Submersible), Sprintmaster Race, Dynamic Journal, Achievements & Steel Soul */
+static u32   g_tubeMask = 0;
+static bool  g_tubeOpen = false;
+static int   g_tubeSel  = 0;
+static u32   g_subMask  = 0;
+static bool  g_subOpen  = false;
+static int   g_subSel   = 0;
+static bool  g_raceActive = false;
+static float g_raceT    = 0.0f;
+static float g_raceBest = 0.0f;
+static u32   g_achMask  = 0;
+static bool  g_steelSoul = false;
+static u32   g_npcGiftMask = 0; /* bit0=MaskMaker, bit1=Caravan3, bit2=Caravan6, bit3=Nuu */
+
+#define MAX_JRN_LOG 24
+typedef struct { char name[36]; int kills; } JrnEntry;
+static JrnEntry g_jrnLog[MAX_JRN_LOG];
+static int   g_nJrnLog = 0;
+static bool  g_jrnModeLog = false;
+static int   g_jrnLogSel  = 0;
+static void  ach_unlock(int id);
+static void  jrn_record_kill(const char *rawName);
 
 static bool spr_load(SpriteSet *s, const char *path) {
     memset(s, 0, sizeof *s);
@@ -1295,7 +1332,7 @@ static void room_draw_layers(Room *r, float camx, float camy, bool wantFront) {
 typedef struct {
     float x, y, vx, vy;
     int facing, hp, maxHp, bonusMaxHp, silk, silkMax, nailDamage, spoolUpgrades, spoolFragments, maskShards;
-    bool onGround, onWall, onLadder, jumping, hardLanding, dying, inWater;
+    bool onGround, onWall, onLadder, jumping, hardLanding, dying, inWater, sitting;
     float dropThruT;
     /* 11 Core Abilities */
     bool hasDash, hasBrolly, hasWalljump, hasDoubleJump;
@@ -2069,7 +2106,7 @@ static void enter_room_gate(const char *id, const char *entryGate) {
     memset(g_eshots, 0, sizeof g_eshots);
     g_bossMoveCycle = 0;
     spawn_enemies_for_room(id);
-    room_prewarm_viewport(&R, camx, camy, 20);
+    room_prewarm_viewport(&R, camx, camy, 44);
     play_room_bgm(id);
     play_room_atmos(id);
     quests_on_enter_room(id);
@@ -2119,7 +2156,7 @@ static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     memset(g_eshots, 0, sizeof g_eshots);
     g_bossMoveCycle = 0;
     spawn_enemies_for_room(id);
-    room_prewarm_viewport(&R, camx, camy, 20);
+    room_prewarm_viewport(&R, camx, camy, 44);
     play_room_bgm(id);
     play_room_atmos(id);
     quests_on_enter_room(id);
@@ -2179,6 +2216,11 @@ static void player_init_new_game(void) {
     g_craftmetal = 0; g_paleOil = 0; g_simpleKeys = 0; g_needleTier = 0;
     g_bellhomeMask = 0; g_gramoTrack = 0; g_spaTickT = 0.0f;
     g_wishWallOpen = false; g_bellhomeDeskOpen = false; g_questBannerT = 0.0f;
+    g_tubeMask = 0; g_tubeOpen = false; g_tubeSel = 0;
+    g_subMask = 0; g_subOpen = false; g_subSel = 0;
+    g_raceActive = false; g_raceT = 0.0f; g_raceBest = 0.0f;
+    g_achMask = 0; g_npcGiftMask = 0;
+    g_nJrnLog = 0; memset(g_jrnLog, 0, sizeof g_jrnLog); g_jrnModeLog = false; g_jrnLogSel = 0;
     g_weakT = 0.0f; g_weakShakeCd = 0.0f; g_weakMode = 0;
     g_faintT = 0.0f; g_storyDlgStage = 0;
     g_roomsVisited = 0; memset(g_visitedRooms, 0, sizeof g_visitedRooms);
@@ -2294,6 +2336,18 @@ static const NpcDef NPCS[] = {
     { "belltown_room_relic",      26.3f,  6.0f, "斯克朗奇 (遗物)", "Scrounge (Relics)",  "Scrounge (Rel.)",   "Belltown",   "RELIC_DEALER_MEET",            true,  2.5f, 7, 13, 0,                   0 },
     { "belltown_room_pinsmith",   25.8f,  6.0f, "普林尼 (针匠)",   "Plinney (Pinmaster)","Plinney (Agujas)",  "Belltown",   "PINSMITH_QUEST_REPEAT",        true,  0.0f, 4, 14, 0,                   0 },
     { "bay_shop",                 18.4f,  5.0f, "海湾商人",        "Bay Shopkeeper",     "Mercader Bahía",    "Bay",        "BAY_SHOP_MEET",                true,  0.0f, 1, 15, 0,                   0 },
+    /* Extended Authentic PC NPCs (verified coordinates from Unity scene bundles) */
+    { "belltown_room_doctor",     26.8f,  4.0f, "雅纳碧医生",      "Doctor Yarnaby",     "Dra. Yarnaby",      "Belltown",   "DOCTOR_CURSE_FIX_OFFER",       false, 0.0f, 0, 13, 0,                   0 },
+    { "bone_east_umbrella",       27.6f,  6.0f, "裁缝师",          "Seamstress",         "Costurera",         "Wilds",      "SEAMSTRESS_BROLLY_QUEST_OFFER",false, 0.0f, 0,  1, 0,                   0 },
+    { "under_17",                 75.9f, 23.0f, "第十二建筑师",    "Twelfth Architect",  "Arquitecto XII",    "Under",      "ARCHITECT_SHOP_TALK_REPEAT",   true,  0.0f, 8,  7, 0,                   0 },
+    { "peak_mask_maker",          19.7f,  5.0f, "面具制作师",      "Mask Maker",         "Forjador Máscaras", "Peak",       "MASK_MAKER_MEET",              false, 0.0f, 0,  8, 0,                   0 },
+    { "room_huntress",            14.0f,  5.0f, "女猎手",          "Huntress",           "Cazadora",          "Wilds",      "HUNTRESS_QUEST_DECLINE",       false, 0.0f, 0, 12, 0,                   0 },
+    { "room_pinstress",           25.1f,  6.0f, "针艺大师",        "Pinstress",          "Maestra Agujas",    "Quests",     "QUEST_PINSTRESS_BATTLE_PRE_DESC_WALL", false, 0.0f, 0, 14, 0,          0 },
+    { "room_caravan_interior",    14.1f,  5.0f, "穆什卡 (旅团长)", "Mooshka (Caravan)",  "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 0.0f, 0,  2, 0,                   0 },
+    { "greymoor_08",              42.0f,  6.0f, "穆什卡 (跳蚤旅团)","Mooshka (Caravan)", "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 2.5f, 0,  2, 0,                   0 },
+    { "room_diving_bell",         22.0f,  4.0f, "巴洛 (潜钟技师)", "Ballow (Diving Bell)","Ballow",           "Forge",      "BALLOW_DIVING_BELL_PT2",       false, 0.0f, 0,  6, 0,                   0 },
+    { "halfway_01",               25.1f, 19.0f, "努努 (猎人图鉴)", "Nuu (Journal)",      "Nuu",               "Caravan",    "TROUPE_MEMBER_SHORT_BREW_FULL",false, 1.5f, 0, 11, 0,                   0 },
+    { "bone_east_14b",           246.0f, 19.0f, "蘑菇先生",        "Mr. Mushroom",       "Sr. Champiñón",     "Quests",     "QUEST_MRMUSHROOM_DESC_END",    false, 0.0f, 0,  3, 0,                   0 },
 };
 #define NUM_NPCS ((int)(sizeof(NPCS)/sizeof(NPCS[0])))
 
@@ -2494,10 +2548,102 @@ static bool quest_complete(int qi) {
     return true;
 }
 
+/* Multi-Network Fast Travel Stations: Ventrica Tubes & Bay Submersible (Fast Travel.txt) */
+typedef struct { const char *room; float x, y; const char *trKey, *fbZh, *fbEn; } TravelNode;
+static const TravelNode TUBES[] = {
+    { "tube_hub",          49.5f, 38.0f, "TUBE_NAME_HUB",        "终界站",   "Terminus" },
+    { "song_enclave_tube", 19.7f,  5.0f, "TUBE_NAME_ENCLAVE",    "始源钟殿", "First Shrine" },
+    { "arborium_tube",     19.7f,  5.0f, "TUBE_NAME_ARBORIUM",   "忆廊",     "Memorium" },
+    { "song_01",           28.0f,  6.0f, "TUBE_NAME_SONG",       "圣咏殿",   "Choral Chambers" },
+    { "under_01",          24.0f,  6.0f, "TUBE_NAME_UNDER",      "圣堡工厂", "Underworks" },
+    { "library_01",        24.0f,  6.0f, "TUBE_NAME_CITYBELLWAY","圣堡钟道", "Grand Bellway" },
+    { "hang_01",           24.0f,  6.0f, "TUBE_NAME_HANG",       "高庭",     "High Halls" },
+};
+#define NUM_TUBES ((int)(sizeof(TUBES)/sizeof(TUBES[0])))
+
+static const TravelNode SUBS[] = {
+    { "bay_01",            142.0f,  9.0f, "BAY_LOCATION_TOWN",     "纺络湾",     "Pharloom Bay" },
+    { "bay_cave_sub",       73.8f, 17.0f, "BAY_LOCATION_DEEPCAVE", "溺亡海渊",   "Drowned Abyss" },
+    { "bay_submersible",    26.0f,  6.0f, "BAY_LOCATION_RAFT",     "潜艇舱",     "Submersible" },
+    { "bay_fort_sub",       24.0f,  6.0f, "BAY_LOCATION_FORT",     "劫掠者堡垒", "Raider Fort" },
+    { "bay_island",         24.0f,  6.0f, "BAY_LOCATION_PILLARS",  "大石柱群",   "Great Pillars" },
+    { "bay_mansion",        24.0f,  6.0f, "BAY_LOCATION_MANSION",  "盐沫庄园",   "Saltwater Mansion" },
+};
+#define NUM_SUBS ((int)(sizeof(SUBS)/sizeof(SUBS[0])))
+
+/* 16 Tracked Silksong Achievements (Achievements.txt) */
+typedef struct { const char *trKey, *fbZh, *fbEn, *descZh, *descEn; } AchDef;
+static const AchDef ACHS[16] = {
+    { "FIRST_WISH_DESC",        "初次许愿",   "First Wish",      "完成你的首个祈愿",          "Complete your first Wish" },
+    { "FIRST_MASK_NAME",        "面甲护体",   "Masked",          "首次提升生命上限",          "Increase Max Health" },
+    { "ALL_MAPS_NAME",          "制图师",     "Cartographer",    "拥有 3 张以上区域地图",     "Own 3+ area maps" },
+    { "MATERIUM_FULL_NAME",     "物性全知",   "Materium Scholar","鉴定古遗物或收集工艺金属",  "Appraise a Relic" },
+    { "DEFEATED_LACE_2_NAME",   "初战告捷",   "First Victory",   "击败首位头目 (苔藓之母)",   "Defeat your first Boss" },
+    { "JOURNAL_HALF_DESC",      "努努的赞赏", "Hunter's Mark",   "累计击败 20 名纺络敌人",    "Defeat 20 Pharloom foes" },
+    { "SPEEDRUN_1_NAME",        "疾丝跑者",   "Sprintmaster",    "赢得纺络竞速赛冠军",        "Win the Sprintmaster race" },
+    { "ENDING_C_NAME",          "缚丝囚神",   "Citadel Reached", "抵达至伟圣堡",              "Reach The Citadel" },
+    { NULL,                     "钟心新居",   "Bellhome Owner",  "获得并踏入大黄蜂钟居",      "Unlock Hornet's Bellhome" },
+    { NULL,                     "寒锋初成",   "Needle Forged",   "在普林尼处首次打磨织针",    "Sharpen Needle at Plinney" },
+    { NULL,                     "跳蚤之友",   "Flea Friend",     "解救 3 只以上迷途跳蚤",     "Rescue 3+ Lost Fleas" },
+    { NULL,                     "深渊下潜",   "Into The Abyss",  "搭乘深坞潜钟下潜深渊",      "Descend via Diving Bell" },
+    { NULL,                     "旅者之友",   "Pilgrim's Ally",  "累计达成 5 项祈愿",         "Complete 5 Wishes" },
+    { NULL,                     "时代见证者", "Herald's Witness","遇见神秘的蘑菇先生",        "Encounter Mr. Mushroom" },
+    { NULL,                     "圣脉旅人",   "Tube Traveler",   "使用圣脉枢管或潜艇传送",    "Use Ventrica or Bay Sub" },
+    { NULL,                     "钢铁意志",   "Steel Soul",      "在钢铁之魂模式下存活探险",  "Play in Steel Soul Mode" },
+};
+
+static const char *ach_title(int id) {
+    if (id < 0 || id >= 16) return "";
+    if (ACHS[id].trKey) {
+        const char *v = ss_tr("Achievements", ACHS[id].trKey);
+        if (v && v[0] && strcmp(v, ACHS[id].trKey) != 0) return v;
+    }
+    return (g_lang == LANG_ZH) ? ACHS[id].fbZh : ACHS[id].fbEn;
+}
+
+static void ach_unlock(int id) {
+    if (id < 0 || id >= 16) return;
+    if (g_achMask & (1u << id)) return;
+    g_achMask |= (1u << id);
+    trigger_quest_banner(4, ach_title(id), (g_lang == LANG_ZH) ? ACHS[id].descZh : ACHS[id].descEn);
+}
+
+static void enemy_norm_key(const char *raw, char *out, size_t outSz);
+
+static void jrn_record_kill(const char *rawName) {
+    if (!rawName || !*rawName) return;
+    char key[36];
+    enemy_norm_key(rawName, key, sizeof key);
+    if (!key[0]) return;
+    for (int i = 0; i < g_nJrnLog; i++) {
+        if (!strcmp(g_jrnLog[i].name, key)) { g_jrnLog[i].kills++; return; }
+    }
+    if (g_nJrnLog < MAX_JRN_LOG) {
+        snprintf(g_jrnLog[g_nJrnLog].name, sizeof g_jrnLog[g_nJrnLog].name, "%s", key);
+        g_jrnLog[g_nJrnLog].kills = 1;
+        g_nJrnLog++;
+    }
+}
+
 static void quests_check_auto(void) {
     /* Auto-complete Main Story quests when their flags trigger */
     if ((g_storyFlags & STORY_CITADEL_ARRIVE) && !(g_questsCompleted & (1u << 0))) quest_complete(0);
     if ((g_storyFlags & STORY_ENDING_A) && !(g_questsCompleted & (1u << 1))) quest_complete(1);
+    /* Achievement checks */
+    if (g_questsCompleted != 0) ach_unlock(0);
+    int qcnt = 0; for (int i = 0; i < NUM_QUESTS; i++) if (g_questsCompleted & (1u << i)) qcnt++;
+    if (qcnt >= 5) ach_unlock(12);
+    if (P.bonusMaxHp > 0) ach_unlock(1);
+    int mcnt = 0; for (int i = 0; i < 16; i++) if (g_mapsOwnedMask & (1u << i)) mcnt++;
+    if (mcnt >= 3) ach_unlock(2);
+    if (g_relicsSold > 0) ach_unlock(3);
+    if (g_bossDefeated) ach_unlock(4);
+    if (g_totalKills >= 20) ach_unlock(5);
+    if (g_storyFlags & STORY_CITADEL_ARRIVE) ach_unlock(7);
+    if (g_bellhomeMask & 1u) ach_unlock(8);
+    if (g_needleTier > 0) ach_unlock(9);
+    if (g_fleasRescued >= 3) ach_unlock(10);
+    if (g_steelSoul) ach_unlock(15);
 }
 
 static void quests_on_enter_room(const char *id) {
@@ -2505,6 +2651,13 @@ static void quests_on_enter_room(const char *id) {
     if (!strcmp(id, "bonetown") && !(g_questsAccepted & (1u << 0)) && !(g_questsCompleted & (1u << 0))) {
         quest_accept(0);
     }
+    for (int i = 0; i < NUM_TUBES; i++) {
+        if (!strcmp(id, TUBES[i].room)) { g_tubeMask |= (1u << i) | 1u; break; }
+    }
+    for (int i = 0; i < NUM_SUBS; i++) {
+        if (!strcmp(id, SUBS[i].room)) { g_subMask |= (1u << i) | 1u; break; }
+    }
+    if (strcmp(id, "sprintmaster_cave") != 0) g_raceActive = false;
     quests_check_auto();
 }
 
@@ -2808,6 +2961,16 @@ static bool save_bench_load(void) {
                     } else if (sscanf(sline, "SHOP2 %d %d %d %d %d %d %d %d",
                                       &s2[0], &s2[1], &s2[2], &s2[3], &s2[4], &s2[5], &s2[6], &s2[7]) == 8) {
                         for (int si = 0; si < 8 && (7 + si) < NUM_SHOP_ITEMS; si++) SHOP_ITEMS[7 + si].bought = s2[si];
+                    } else {
+                        unsigned tm = 0, sm = 0, am = 0; int ss = 0;
+                        char jn[36]; int jk = 0;
+                        if (sscanf(sline, "NET %u %u %u %d", &tm, &sm, &am, &ss) == 4) {
+                            g_tubeMask = (u32)tm; g_subMask = (u32)sm; g_achMask = (u32)am; g_steelSoul = (ss != 0);
+                        } else if (sscanf(sline, "JRNE %35s %d", jn, &jk) == 2 && g_nJrnLog < MAX_JRN_LOG) {
+                            snprintf(g_jrnLog[g_nJrnLog].name, sizeof g_jrnLog[g_nJrnLog].name, "%s", jn);
+                            g_jrnLog[g_nJrnLog].kills = jk;
+                            g_nJrnLog++;
+                        }
                     }
                 }
             }
@@ -2855,6 +3018,10 @@ static void save_bench_store(const char *room, float bx, float by) {
         fprintf(f, "SHOP2 %d %d %d %d %d %d %d %d\n",
                 SHOP_ITEMS[7].bought, SHOP_ITEMS[8].bought, SHOP_ITEMS[9].bought, SHOP_ITEMS[10].bought,
                 SHOP_ITEMS[11].bought, SHOP_ITEMS[12].bought, SHOP_ITEMS[13].bought, SHOP_ITEMS[14].bought);
+        fprintf(f, "NET %u %u %u %d\n", (unsigned)g_tubeMask, (unsigned)g_subMask, (unsigned)g_achMask, g_steelSoul ? 1 : 0);
+        for (int ji = 0; ji < g_nJrnLog; ji++) {
+            fprintf(f, "JRNE %s %d\n", g_jrnLog[ji].name, g_jrnLog[ji].kills);
+        }
         fclose(f);
         g_hasSave = true;
         g_saveIconT = 2.0f;
@@ -3044,6 +3211,7 @@ static bool shop_item_visible(int idx) {
     if (cat == 5) return (k == 14 || k == 0 || k == 1);                        /* Moss Druid: Trade Mossberry + Shards */
     if (cat == 6) return (k == 10 || k == 11 || k == 12 || k == 0 || k == 1);  /* Frey (Belltown): Bellhome Furniture + Shards */
     if (cat == 7) return (k == 13);                                            /* Scrounge (Relic Seeker): Appraise & Sell Relics */
+    if (cat == 8) return (k == 9 || k == 0 || k == 1 || k == 8);               /* Twelfth Architect: Craftmetal, Spool, Mask, Magma Bell */
     return (k == 0 || k == 1 || k == 7 || k == 9 || k == 3);                   /* Pebb / Bay Shop: General + Magnetite Brooch + Craftmetal */
 }
 
@@ -3378,6 +3546,8 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
     }
     if (e->hp <= 0) {
         g_totalKills++;
+        jrn_record_kill(e->name);
+        quests_check_auto();
 #ifdef __HOST__
         HMET.enemiesKilled++;
 #endif
@@ -4082,8 +4252,8 @@ static void update_enemies(float dt) {
             {
                 float bMinX = g_arenaLocked ? (g_arenaMinX + 1.25f) : e->minX;
                 float bMaxX = g_arenaLocked ? (g_arenaMaxX - 1.25f) : e->maxX;
-                if (e->x < bMinX) { e->x = bMinX; if (e->vx < 0) e->vx = 0; }
-                if (e->x > bMaxX) { e->x = bMaxX; if (e->vx > 0) e->vx = 0; }
+                if (e->x < bMinX) { e->x = bMinX; e->vx = fabsf(e->vx) * 0.65f + 4.5f; e->facing = 1; }
+                if (e->x > bMaxX) { e->x = bMaxX; e->vx = -(fabsf(e->vx) * 0.65f + 4.5f); e->facing = -1; }
                 if (e->y < floorY + 1.0f) { e->y = floorY + 1.0f; if (e->vy < 0) e->vy = 0; }
                 if (e->y > ceilY) { e->y = ceilY; if (e->vy > 0) e->vy = 0; }
             }
@@ -4268,7 +4438,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             return;
         }
     }
-    float speedMul = CRESTS[g_crest].speedMul;
+    float speedMul = CRESTS[g_crest].speedMul * ((g_specialCharms & (1u << 3)) ? 1.15f : 1.0f);
     float jumpMul = CRESTS[g_crest].jumpMul;
     float dashCdMul = CRESTS[g_crest].dashCdMul;
     int maxAirJumps = (P.hasDoubleJump ? 1 : 0) + CRESTS[g_crest].extraJumps;
@@ -4319,6 +4489,15 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
 #ifdef __HOST__
             HMET.deaths++;
 #endif
+            if (g_steelSoul) {
+                /* Authentic Steel Soul Permadeath: wipe save slot and return to Title Screen */
+                save_delete_slot(g_saveSlot);
+                g_steelSoul = false;
+                g_mode = GM_TITLE;
+                snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "钢铁之魂陨落 · 存档已碎裂" : "Steel Soul Lost · Save Shattered");
+                g_shopMsgT = 4.0f;
+                return;
+            }
             // Authentic Silksong Death Silk Cocoon: drop Rosaries into a floating Silk Cocoon at death spot!
             g_cocoonActive = true;
             snprintf(g_cocoonRoom, sizeof g_cocoonRoom, "%s", R.id);
@@ -4968,7 +5147,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
     bool inHazard = false;
     for (int i = 0; i < R.nhazards; i++) {
         HazardBox *hz = &R.hazards[i];
-        if (P.x + 0.25f > hz->x0 && P.x - 0.25f < hz->x1 && P.y + 0.7f > hz->y0 && P.y < hz->y1 - 0.1f) {
+        if (P.x + 0.30f > hz->x0 && P.x - 0.30f < hz->x1 && P.y + 0.75f > hz->y0 && P.y < hz->y1 + 0.35f) {
             inHazard = true;
             if (P.invulnT <= 0.0f && !P.dying) {
                 bool magmaWard = (hz->kind != 0) && ((g_specialCharms & (1u << 2)) != 0);
@@ -5059,6 +5238,7 @@ static void player_update_anim(float dt, bool upHeld, bool downHeld) {
         else if (P.vy < -3.0f && spr_anim(&S_HORNET, "Fall") >= 0) play_anim("Fall", false);
         else play_anim("Airborne", false);
     }
+    else if (P.sitting && P.onGround) play_anim("LookDown", false);
     else if (fabsf(P.vx) > 0.5f) play_anim("Run", false);
     else if (upHeld) play_anim("LookUp", false);
     else if (downHeld) play_anim("LookDown", false);
@@ -5067,8 +5247,20 @@ static void player_update_anim(float dt, bool upHeld, bool downHeld) {
 
     player_step_anim(dt);
 
+    /* Authentic Look Up / Look Down smooth camera pan when standing still */
+    static float s_lookHoldT = 0.0f;
+    static float s_lookPanY  = 0.0f;
+    float targetPanY = 0.0f;
+    if (P.onGround && fabsf(P.vx) < 0.25f && !P.sitting && !D.open && !g_menuOpen && !g_shopOpen && !g_wishWallOpen && !g_bellhomeDeskOpen && (upHeld || downHeld)) {
+        s_lookHoldT += dt;
+        if (s_lookHoldT > 0.28f) targetPanY = upHeld ? 4.2f : -4.2f;
+    } else {
+        s_lookHoldT = 0.0f;
+    }
+    s_lookPanY += (targetPanY - s_lookPanY) * (1.0f - expf(-7.5f * dt));
+
     float tcx = (g_bossIntroT > 0.0f) ? (P.x * 0.45f + g_bossFocusX * 0.55f) : (P.x + P.facing * 1.6f);
-    float tcy = (g_bossIntroT > 0.0f) ? (P.y * 0.45f + g_bossFocusY * 0.55f) : (P.y + 2.0f);
+    float tcy = (g_bossIntroT > 0.0f) ? (P.y * 0.45f + g_bossFocusY * 0.55f) : (P.y + 2.0f + s_lookPanY);
     float hwv = (TOP_W / 2.0f) / PPU, hhv = (TOP_H / 2.0f) / PPU;
     float lx0 = 0, ly0 = 0, lx1 = (float)R.w, ly1 = (float)R.h;
     for (int i = 0; i < R.nlocks; i++) {
@@ -5253,7 +5445,7 @@ static void draw_enemy(const Enemy *e, float cx, float cy) {
                 else if (e->kind == EK_CRAWLER && fabsf(e->vx) > 0.3f) bobY = -fabsf(sinf(e->animT * 9.0f)) * 2.0f;
             }
             float groundAdj = (e->kind == EK_CRAWLER && ef->h > 28) ? ((float)(ef->h - 28) * 0.35f) : 0.0f;
-            spr_draw_tinted(&S_ENEMY_WORLD, wfi, sx, sy + bobY - groundAdj, e->facing > 0, useTint);
+            spr_draw_tinted(&S_ENEMY_WORLD, wfi, sx, sy + bobY - groundAdj, e->facing < 0, useTint);
             if (e->flashT > 0.08f) extra_draw("hit_white", sx, sy - 4.0f, 0.72f, 0.62f);
             return;
         }
@@ -5288,7 +5480,7 @@ static void draw_enemy(const Enemy *e, float cx, float cy) {
         }
     }
     int fi = S_ENEMY.animFrames[an->first + fidx];
-    spr_draw_tinted(&S_ENEMY, fi, sx, sy, e->facing > 0, useTint);
+    spr_draw_tinted(&S_ENEMY, fi, sx, sy, e->facing < 0, useTint);
     if (e->flashT > 0.08f) extra_draw("hit_white", sx, sy - 4.0f, 0.72f, 0.62f);
     if (e->kind == EK_BOSS && e->state == 5) {
         set_additive(true);
@@ -5528,15 +5720,7 @@ static void draw_top(void) {
 
     draw_room_backdrop(cx);
     room_draw_layers(&R, cx, cy, false);
-    // Real mid-ground props: Opening Fallen Brass Cage (tut_01), RestBenches, and Cuttable Grass!
-    if (!strcmp(R.id, "tut_01")) {
-        int fc = spr_named(&S_PROPS, "cage");
-        if (fc >= 0) {
-            float kx = (53.2f - cx) * PPU + TOP_W / 2.0f;
-            float ky = (cy - 3.0f) * PPU + TOP_H / 2.0f;
-            spr_draw(&S_PROPS, fc, kx, ky, false);
-        }
-    }
+    // Real mid-ground props: RestBenches and Cuttable Grass (opening cage is already baked in tut_01.lyr!)
     int fBench = spr_named(&S_PROPS, "bench");
     for (int i = 0; i < R.nbenches; i++) {
         float bx = (R.benches[i].x - cx) * PPU + TOP_W / 2.0f;
@@ -5817,6 +6001,61 @@ static void draw_top(void) {
                     : ((g_lang == LANG_ZH) ? "↑ 查看祈愿墙" : "↑ Inspect Wish Wall");
                 zh_draw_centered(wh, wx, wy - 22.0f, 0.46f, hasReady ? C2D_Color32(255, 240, 150, 255) : C2D_Color32(255, 248, 225, 255));
             }
+        }
+    }
+    // Draw Ventrica Tube terminals (Fast Travel.txt)
+    for (int ti = 0; ti < NUM_TUBES; ti++) {
+        if (strcmp(TUBES[ti].room, R.id) != 0) continue;
+        float tx = (TUBES[ti].x - cx) * PPU + TOP_W / 2.0f;
+        float ty = (cy - TUBES[ti].y - 1.4f) * PPU + TOP_H / 2.0f;
+        if (tx > -36.0f && tx < TOP_W + 36.0f) {
+            draw_glow(tx, ty, 0.54f, 0.42f, 245, 205, 115, 130);
+            ui_draw_sc_z("tool_ring", tx, ty, 0.60f, 0.61f);
+            if (!D.open && !g_shopOpen && !g_tubeOpen && !g_subOpen && fabsf(P.x - TUBES[ti].x) < 2.8f && fabsf(P.y - TUBES[ti].y) < 3.5f) {
+                zh_draw_centered((g_lang == LANG_ZH) ? "↑ 搭乘圣脉枢管" : "↑ Ventrica Tube", tx, ty - 22.0f, 0.46f, C2D_Color32(255, 236, 165, 255));
+            }
+        }
+    }
+    // Draw Bay Submersible docks (Fast Travel.txt)
+    for (int si = 0; si < NUM_SUBS; si++) {
+        if (strcmp(SUBS[si].room, R.id) != 0) continue;
+        float sxp = (SUBS[si].x - cx) * PPU + TOP_W / 2.0f;
+        float syp = (cy - SUBS[si].y - 1.4f) * PPU + TOP_H / 2.0f;
+        if (sxp > -36.0f && sxp < TOP_W + 36.0f) {
+            draw_glow(sxp, syp, 0.54f, 0.44f, 110, 215, 245, 135);
+            ui_draw_sc_z("tool_compass", sxp, syp, 0.64f, 0.61f);
+            if (!D.open && !g_shopOpen && !g_tubeOpen && !g_subOpen && fabsf(P.x - SUBS[si].x) < 3.0f && fabsf(P.y - SUBS[si].y) < 3.5f) {
+                zh_draw_centered((g_lang == LANG_ZH) ? "↑ 搭乘海湾潜艇" : "↑ Bay Submersible", sxp, syp - 22.0f, 0.46f, C2D_Color32(175, 242, 255, 255));
+            }
+        }
+    }
+    // Deep Docks Diving Bell <-> Abyss console
+    if (!strcmp(R.id, "room_diving_bell") || !strcmp(R.id, "abyss_01")) {
+        float bx = !strcmp(R.id, "room_diving_bell") ? 26.0f : 22.0f;
+        float by = !strcmp(R.id, "room_diving_bell") ? 4.0f : 6.0f;
+        float dxp = (bx - cx) * PPU + TOP_W / 2.0f;
+        float dyp = (cy - by - 1.6f) * PPU + TOP_H / 2.0f;
+        draw_glow(dxp, dyp, 0.54f, 0.48f, 255, 160, 85, 145);
+        ui_draw_sc_z("inv_spell_core", dxp, dyp, 0.56f, 0.61f);
+        if (!D.open && !g_shopOpen && fabsf(P.x - bx) < 2.8f && fabsf(P.y - by) < 3.5f) {
+            const char *dh = !strcmp(R.id, "room_diving_bell")
+                ? ((g_lang == LANG_ZH) ? "↑ 启动潜钟下潜深渊" : "↑ Descend to Abyss")
+                : ((g_lang == LANG_ZH) ? "↑ 乘潜钟返回深坞" : "↑ Ascend to Deep Docks");
+            zh_draw_centered(dh, dxp, dyp - 22.0f, 0.46f, C2D_Color32(255, 224, 155, 255));
+        }
+    }
+    // Sprintmaster Timed Race markers inside sprintmaster_cave
+    if (!strcmp(R.id, "sprintmaster_cave")) {
+        float stx = (49.6f - cx) * PPU + TOP_W / 2.0f, sty = (cy - 8.6f) * PPU + TOP_H / 2.0f;
+        float fnx = (185.0f - cx) * PPU + TOP_W / 2.0f, fny = (cy - 7.6f) * PPU + TOP_H / 2.0f;
+        if (stx > -32 && stx < TOP_W + 32) {
+            draw_glow(stx, sty, 0.54f, 0.45f, 255, 210, 95, 150);
+            if (!g_raceActive && fabsf(P.x - 49.6f) < 3.2f)
+                zh_draw_centered((g_lang == LANG_ZH) ? "↑ 开启纺络竞速 (20秒冲刺至终点!)" : "↑ Start Sprintmaster Race (20s!)", stx, sty - 22.0f, 0.44f, C2D_Color32(255, 238, 145, 255));
+        }
+        if (fnx > -32 && fnx < TOP_W + 32) {
+            draw_glow(fnx, fny, 0.55f, 0.65f, 120, 255, 165, 195);
+            zh_draw_centered((g_lang == LANG_ZH) ? "★ 终点 ★" : "★ FINISH ★", fnx, fny - 20.0f, 0.48f, C2D_Color32(165, 255, 185, 255));
         }
     }
     // Draw Hornet's Bellhome (belltown_room_spare) interactive furniture & lacquer decor
@@ -6159,6 +6398,21 @@ static void draw_top(void) {
         ui_draw_sc("inv_divider", TOP_W - 102.0f + hdx, TOP_H - 22.0f, 0.90f);
     }
 
+    // Steel Soul Mode golden badge + Sprintmaster Race live HUD timer
+    if (g_steelSoul && !g_menuOpen && !g_shopOpen) {
+        C2D_DrawRectSolid(8.0f, 44.0f, 0.72f, 64.0f, 14.0f, C2D_Color32(24, 20, 12, 195));
+        C2D_DrawRectSolid(8.0f, 44.0f, 0.725f, 64.0f, 1.0f, C2D_Color32(238, 212, 140, 225));
+        zh_draw_centered((g_lang == LANG_ZH) ? "钢铁之魂" : "STEEL SOUL", 40.0f, 45.0f, 0.30f, C2D_Color32(255, 232, 165, 255));
+    }
+    if (g_raceActive && !g_menuOpen && !g_shopOpen) {
+        C2D_DrawRectSolid(TOP_W * 0.5f - 84.0f, 6.0f, 0.75f, 168.0f, 20.0f, C2D_Color32(22, 14, 18, 218));
+        C2D_DrawRectSolid(TOP_W * 0.5f - 84.0f, 6.0f, 0.755f, 168.0f, 1.5f, C2D_Color32(255, 225, 125, 240));
+        float remD = fmaxf(0.0f, 185.0f - P.x);
+        char rcBuf[64];
+        snprintf(rcBuf, sizeof rcBuf, (g_lang == LANG_ZH) ? "竞速 %.1fs  ·  距终点 %.0fm" : "RACE %.1fs · %.0fm", g_raceT, remD);
+        zh_draw_centered(rcBuf, TOP_W * 0.5f, 9.0f, 0.38f, g_raceT < 5.0f ? C2D_Color32(255, 115, 115, 255) : C2D_Color32(255, 244, 168, 255));
+    }
+
     // Courier Fragile Parcel Integrity HUD badge (top-right when carrying supplies!)
     if (g_courierHp > 0 && !g_menuOpen && !g_shopOpen && !g_wishWallOpen && !g_bellhomeDeskOpen) {
         C2D_DrawRectSolid(TOP_W - 96.0f, 6.0f, 0.72f, 88.0f, 18.0f, C2D_Color32(24, 14, 18, 205));
@@ -6177,12 +6431,15 @@ static void draw_top(void) {
         u8 al = (u8)(a * 248.0f);
         float yOff = (t > 3.15f) ? (-(1.0f - a) * 26.0f) : 0.0f;
         float by = 28.0f + yOff;
-        bool isDone = (g_questBannerKind == 2);
+        bool isDone = (g_questBannerKind == 2 || g_questBannerKind == 4);
         bool isWarn = (g_questBannerKind == 3);
-        u32 bgC = isDone ? C2D_Color32(26, 20, 12, (u8)(a * 224.0f))
+        bool isAch  = (g_questBannerKind == 4);
+        u32 bgC = isAch  ? C2D_Color32(18, 24, 30, (u8)(a * 232.0f))
+                : isDone ? C2D_Color32(26, 20, 12, (u8)(a * 224.0f))
                 : isWarn ? C2D_Color32(34, 10, 14, (u8)(a * 224.0f))
                          : C2D_Color32(14, 12, 22, (u8)(a * 224.0f));
-        u32 rimC = isDone ? C2D_Color32(255, 222, 128, al)
+        u32 rimC = isAch  ? C2D_Color32(160, 238, 255, al)
+                 : isDone ? C2D_Color32(255, 222, 128, al)
                  : isWarn ? C2D_Color32(255, 120, 120, al)
                           : C2D_Color32(226, 212, 186, al);
         C2D_DrawRectSolid(TOP_W * 0.5f - 122.0f, by, 0.87f, 244.0f, 44.0f, bgC);
@@ -6190,7 +6447,8 @@ static void draw_top(void) {
         C2D_DrawRectSolid(TOP_W * 0.5f - 122.0f, by + 42.5f, 0.875f, 244.0f, 1.5f, rimC);
         ui_draw_sc_z("inv_divider", TOP_W * 0.5f, by + 1.0f, 1.15f, 0.88f);
         ui_draw_sc_z(isDone ? "tool_ring" : "inv_rosary", TOP_W * 0.5f - 104.0f, by + 22.0f, 0.64f, 0.88f);
-        const char *hdr = isDone ? ((g_lang == LANG_ZH) ? "✦ 祈 愿 达 成 ✦" : "✦ WISH GRANTED ✦")
+        const char *hdr = isAch  ? ((g_lang == LANG_ZH) ? "★ 成 就 解 锁 ★" : "★ ACHIEVEMENT ★")
+                        : isDone ? ((g_lang == LANG_ZH) ? "✦ 祈 愿 达 成 ✦" : "✦ WISH GRANTED ✦")
                         : isWarn ? ((g_lang == LANG_ZH) ? "✕ 祈 愿 变 动 ✕" : "✕ WISH UPDATE ✕")
                                  : ((g_lang == LANG_ZH) ? "✦ 新 祈 愿 ✦" : "✦ NEW WISH ✦");
         zh_draw_centered(hdr, TOP_W * 0.5f, by + 3.0f, 0.34f, rimC);
@@ -6507,6 +6765,34 @@ static void draw_top(void) {
                 "Baydeep Fly", "Sea Slug", "Muckbaby", "Pondbaby", "Bone Worm", "Bone Urchin", "Redwing", "Kite Bug",
                 "Shardswimmer", "Iceflake", "Grand Flake", "Bay Jelly", "Lifeblood Jelly", "Seahorse", "Deep Worm", "Scuttler"
             };
+            if (g_jrnModeLog) {
+                /* Live Dynamic Hunter's Journal (Journal.txt real species kill counts!) */
+                if (g_nJrnLog == 0) {
+                    zh_draw_centered((g_lang == LANG_ZH) ? "尚未记录任何猎物 · 击败纺络生物即可登录图鉴" : "No foes logged yet · Defeat Pharloom creatures!",
+                                     TOP_W / 2.0f, 110.0f, 0.40f, C2D_Color32(205, 198, 212, 225));
+                } else {
+                    int s0 = (g_jrnLogSel >= 6) ? (g_jrnLogSel - 5) : 0;
+                    for (int row = 0; row < 6 && (s0 + row) < g_nJrnLog; row++) {
+                        int idx = s0 + row;
+                        float ry = 46.0f + row * 22.0f;
+                        bool sel = (idx == g_jrnLogSel);
+                        if (sel) C2D_DrawRectSolid(20.0f, ry - 1.0f, 0.82f, TOP_W - 40.0f, 19.0f, C2D_Color32(84, 28, 38, 195));
+                        const char *dn = boss_display_name(g_jrnLog[idx].name, R.id);
+                        char lbuf[96];
+                        snprintf(lbuf, sizeof lbuf, "%s", dn);
+                        zh_draw(lbuf, 34.0f, ry + 2.0f, 0.40f, sel ? C2D_Color32(255, 250, 238, 255) : C2D_Color32(218, 212, 222, 235));
+                        snprintf(lbuf, sizeof lbuf, (g_lang == LANG_ZH) ? "击杀 %d" : "Kills %d", g_jrnLog[idx].kills);
+                        zh_draw(lbuf, TOP_W - 88.0f, ry + 2.0f, 0.36f, C2D_Color32(255, 224, 152, 240));
+                    }
+                }
+                ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 194.0f, 1.80f, 0.84f);
+                char jInfo[112];
+                snprintf(jInfo, sizeof jInfo, (g_lang == LANG_ZH) ? "实测猎人日志 · 已收录 %d 种 · 累计击败 %d" : "Hunter's Journal · %d Species · %d Kills",
+                         g_nJrnLog, g_totalKills);
+                zh_draw_centered(jInfo, TOP_W / 2.0f, 200.0f, 0.36f, C2D_Color32(246, 236, 214, 245));
+                zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · ↑/↓ 浏览 · [X] 切回标本板 · B 关闭" : "L/R Tab · ↑/↓ Browse · [X] Specimen Board · B Close",
+                                 TOP_W / 2.0f, 222.0f, 0.32f, C2D_Color32(180, 174, 182, 205));
+            } else {
             int page = g_jrnSel / 8;
             for (int k = 0; k < 8; k++) {
                 int si = page * 8 + k;
@@ -6540,8 +6826,9 @@ static void draw_top(void) {
                      (g_lang == LANG_ZH) ? "已击败" : "Kills", g_totalKills,
                      (g_lang == LANG_ZH) ? "页" : "Page", page + 1);
             zh_draw_centered(jInfo, TOP_W / 2.0f, 200.0f, 0.36f, C2D_Color32(246, 236, 214, 245));
-            zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · 方向键翻阅标本 · B 关闭" : "L/R Tab · D-Pad Browse · B Close",
+            zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · 方向键翻阅 · [X] 实测击杀录 · B 关闭" : "L/R Tab · D-Pad Browse · [X] Kill Log · B Close",
                              TOP_W / 2.0f, 222.0f, 0.32f, C2D_Color32(180, 174, 182, 205));
+            }
         }
     }
     // Authentic Bellway Fast Travel Overlay (using real bellway_map & tube_map sprites!)
@@ -6577,6 +6864,52 @@ static void draw_top(void) {
         ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 30.0f, 1.72f, 0.88f);
         zh_draw_centered((g_lang == LANG_ZH) ? "↑/↓ 选择 · A 传送 · B 关闭" : (g_lang == LANG_ES ? "↑/↓ · A Viajar · B Cerrar" : "↑/↓ · A Travel · B Close"),
                          TOP_W / 2.0f, TOP_H - 22.0f, 0.36f, C2D_Color32(210, 200, 190, 225));
+    }
+    // Ventrica Tube Fast Travel Overlay (Fast Travel.txt)
+    if (g_tubeOpen) {
+        C2D_DrawRectSolid(0, 0, 0.86f, TOP_W, TOP_H, C2D_Color32(10, 8, 12, 238));
+        ui_draw_sc_z("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.48f, 0.865f);
+        const char *tt = ss_tr("Fast Travel", "TUBE_LIST_TITLE");
+        if (!tt || !strcmp(tt, "TUBE_LIST_TITLE")) tt = (g_lang == LANG_ZH) ? "圣脉枢管" : "Ventrica Tubes";
+        zh_draw_centered(tt, TOP_W / 2.0f, 14.0f, 0.60f, C2D_Color32(255, 236, 175, 255));
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 36.0f, 1.72f, 0.87f);
+        for (int i = 0; i < NUM_TUBES; i++) {
+            float ry = 46.0f + i * 22.0f;
+            bool unl = (g_tubeMask & (1u << i)) != 0;
+            bool sel = (i == g_tubeSel);
+            if (sel) C2D_DrawRectSolid(42.0f, ry - 2.0f, 0.87f, TOP_W - 84.0f, 19.0f, C2D_Color32(102, 54, 24, 210));
+            const char *nm = ss_tr("Fast Travel", TUBES[i].trKey);
+            if (!nm || !strcmp(nm, TUBES[i].trKey)) nm = (g_lang == LANG_ZH) ? TUBES[i].fbZh : TUBES[i].fbEn;
+            char ln[64];
+            snprintf(ln, sizeof ln, "%s%s", nm, unl ? "" : ((g_lang == LANG_ZH) ? " (未发现)" : " (Locked)"));
+            zh_draw(ln, 64.0f, ry + 1.0f, 0.44f, !unl ? C2D_Color32(115, 110, 120, 180) : (sel ? C2D_Color32(255, 248, 218, 255) : C2D_Color32(222, 214, 198, 235)));
+        }
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 30.0f, 1.72f, 0.87f);
+        zh_draw_centered((g_lang == LANG_ZH) ? "↑/↓ 选择枢管站 · A 发射传送 · B 关闭" : "↑/↓ Station · A Launch · B Close",
+                         TOP_W / 2.0f, TOP_H - 22.0f, 0.36f, C2D_Color32(215, 204, 190, 225));
+    }
+    // Bay Submersible Travel Overlay (Fast Travel.txt)
+    if (g_subOpen) {
+        C2D_DrawRectSolid(0, 0, 0.86f, TOP_W, TOP_H, C2D_Color32(6, 12, 18, 238));
+        ui_draw_sc_z("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.48f, 0.865f);
+        const char *st = ss_tr("Fast Travel", "BAY_LIST_TITLE");
+        if (!st || !strcmp(st, "BAY_LIST_TITLE")) st = (g_lang == LANG_ZH) ? "地下海潜艇" : "Bay Submersible";
+        zh_draw_centered(st, TOP_W / 2.0f, 14.0f, 0.60f, C2D_Color32(165, 236, 255, 255));
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 36.0f, 1.72f, 0.87f);
+        for (int i = 0; i < NUM_SUBS; i++) {
+            float ry = 48.0f + i * 24.0f;
+            bool unl = (g_subMask & (1u << i)) != 0;
+            bool sel = (i == g_subSel);
+            if (sel) C2D_DrawRectSolid(42.0f, ry - 2.0f, 0.87f, TOP_W - 84.0f, 20.0f, C2D_Color32(22, 68, 92, 210));
+            const char *nm = ss_tr("Fast Travel", SUBS[i].trKey);
+            if (!nm || !strcmp(nm, SUBS[i].trKey)) nm = (g_lang == LANG_ZH) ? SUBS[i].fbZh : SUBS[i].fbEn;
+            char ln[64];
+            snprintf(ln, sizeof ln, "%s%s", nm, unl ? "" : ((g_lang == LANG_ZH) ? " (未发现)" : " (Locked)"));
+            zh_draw(ln, 64.0f, ry + 1.0f, 0.45f, !unl ? C2D_Color32(105, 118, 128, 180) : (sel ? C2D_Color32(238, 252, 255, 255) : C2D_Color32(198, 222, 234, 235)));
+        }
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, TOP_H - 30.0f, 1.72f, 0.87f);
+        zh_draw_centered((g_lang == LANG_ZH) ? "↑/↓ 选择海域 · A 潜航出发 · B 关闭" : "↑/↓ Destination · A Dive · B Close",
+                         TOP_W / 2.0f, TOP_H - 22.0f, 0.36f, C2D_Color32(195, 218, 230, 225));
     }
     // Authentic Town Wish Wall Overlay (bonetown / belltown / song_enclave)
     if (g_wishWallOpen) {
@@ -6650,8 +6983,12 @@ static void draw_top(void) {
                                                     : "Decor: Bed[✓] Desk[✓] Gramo[%s] Spa[%s] Lacquer[%s]",
                  (g_bellhomeMask & 4) ? "✓" : "未购", (g_bellhomeMask & 8) ? "✓" : "未购", (g_bellhomeMask & 16) ? "✓" : "未购");
         zh_draw(bL, 44.0f, 138.0f, 0.36f, C2D_Color32(236, 220, 200, 240));
-        zh_draw_centered((g_lang == LANG_ZH) ? "提示：可在钟心镇弗雷商店购置留声机、温泉桶与红金漆" : "Tip: Buy Gramophone, Spa & Lacquer from Frey in Bellhart",
-                         TOP_W / 2.0f, 164.0f, 0.34f, C2D_Color32(198, 192, 208, 225));
+        int achCnt = 0; for (int ai = 0; ai < 16; ai++) if (g_achMask & (1u << ai)) achCnt++;
+        snprintf(bL, sizeof bL, (g_lang == LANG_ZH) ? "成就进度：%d / 16   |   竞速护符：[%s]" : "Achievements: %d/16 | Sprint Charm: [%s]",
+                 achCnt, (g_specialCharms & 8) ? "✓" : "---");
+        zh_draw(bL, 44.0f, 156.0f, 0.36f, C2D_Color32(172, 236, 255, 240));
+        zh_draw_centered((g_lang == LANG_ZH) ? "提示：钟心镇弗雷商店可购留声机/温泉/红金漆" : "Tip: Buy Gramophone, Spa & Lacquer from Frey in Bellhart",
+                         TOP_W / 2.0f, 176.0f, 0.33f, C2D_Color32(198, 192, 208, 225));
         zh_draw_centered((g_lang == LANG_ZH) ? "按 A 或 B 关闭" : "Press A or B to Close",
                          TOP_W / 2.0f, 194.0f, 0.38f, C2D_Color32(255, 244, 212, 245));
     }
@@ -7035,10 +7372,10 @@ static void draw_saves_screen(void) {
         }
         char l1[96], l2[128];
         if (!sm.exists) {
-            if (g_lang == LANG_ZH) snprintf(l1, sizeof l1, "存档 %d  —  空存档 (开始新游戏)", s + 1);
-            else if (g_lang == LANG_ES) snprintf(l1, sizeof l1, "Ranura %d  —  Vacía (Nueva partida)", s + 1);
-            else snprintf(l1, sizeof l1, "Slot %d  —  Empty (New Game)", s + 1);
-            zh_draw(l1, 48.0f, y + 10.0f, 0.50f, sel ? C2D_Color32(255, 248, 235, 255) : C2D_Color32(180, 174, 182, 215));
+            if (g_lang == LANG_ZH) snprintf(l1, sizeof l1, "存档 %d — 空 (%s · [Y]切换)", s + 1, g_steelSoul ? "钢铁之魂一命" : "普通模式");
+            else if (g_lang == LANG_ES) snprintf(l1, sizeof l1, "Ranura %d — Vacía (%s · [Y])", s + 1, g_steelSoul ? "Alma de Acero" : "Normal");
+            else snprintf(l1, sizeof l1, "Slot %d — Empty (%s · [Y])", s + 1, g_steelSoul ? "Steel Soul" : "Normal");
+            zh_draw(l1, 48.0f, y + 10.0f, 0.46f, g_steelSoul ? C2D_Color32(255, 228, 145, 255) : (sel ? C2D_Color32(255, 248, 235, 255) : C2D_Color32(180, 174, 182, 215)));
         } else if (g_delConfirmSlot == s) {
             zh_draw((g_lang == LANG_ZH) ? "再按 X 确认删除此存档  ·  B 取消" :
                     (g_lang == LANG_ES ? "Pulsa X para borrar  ·  B cancelar" : "Press X again to delete  ·  B cancel"),
@@ -7514,8 +7851,13 @@ int main(void) {
         const char *qbEnv = getenv("SS_TEST_QUEST_BANNER");
         if (qbEnv && *qbEnv) {
             int k = atoi(qbEnv);
-            trigger_quest_banner(k == 2 ? 2 : 1, quest_title(2), k == 2 ? QUESTS[2].rewZh : ((g_lang == LANG_ZH) ? "已承接祈愿 · 查看背包[祈愿]页" : "Wish Promised"));
+            trigger_quest_banner(k == 4 ? 4 : (k == 2 ? 2 : 1), k == 4 ? ach_title(0) : quest_title(2),
+                                 k == 4 ? ACHS[0].descZh : (k == 2 ? QUESTS[2].rewZh : ((g_lang == LANG_ZH) ? "已承接祈愿 · 查看背包[祈愿]页" : "Wish Promised")));
         }
+        const char *tb2Env = getenv("SS_OPEN_TUBE");
+        if (tb2Env && atoi(tb2Env) == 1) { g_tubeMask = 0x7Fu; g_tubeOpen = true; g_tubeSel = 0; }
+        const char *sb2Env = getenv("SS_OPEN_SUB");
+        if (sb2Env && atoi(sb2Env) == 1) { g_subMask = 0x3Fu; g_subOpen = true; g_subSel = 0; }
         const char *odEnv = getenv("SS_OPEN_DIALOGUE");
         if (odEnv && atoi(odEnv) == 1) {
             for (int i = 0; i < NUM_NPCS; i++) {
@@ -7660,14 +8002,17 @@ int main(void) {
                     }
                 }
             }
+            if (down & KEY_Y) { g_steelSoul = !g_steelSoul; ss_audio_sfx("hit"); }
             if (down & KEY_A) {
                 g_delConfirmSlot = -1;
+                bool wantSteel = g_steelSoul;
                 player_init_new_game();
                 if (save_bench_load()) {
                     g_mode = GM_PLAY;
                     enter_room(g_benchRoom, g_benchX, g_benchY, false);
                     player_reset(g_benchX, g_benchY);
                 } else {
+                    g_steelSoul = wantSteel;
                     g_wakePending = true; g_tutStep = 0; g_mode = GM_PROLOGUE; g_seqT = 0.0f;
                     ss_audio_stop_bgm();
                 }
@@ -7782,7 +8127,7 @@ int main(void) {
                 g_pauseOpen = true; g_pausePage = 0; g_pauseSel = 0; g_optSel = 0; g_rebindWait = false;
                 g_menuOpen = false; g_shopOpen = false; g_bellwayOpen = false; g_wishWallOpen = false; g_bellhomeDeskOpen = false; D.open = false;
             }
-            if ((down & KEY_ZL) && !key_is_bound(KEY_ZL) && !g_pauseOpen) { g_mode = GM_CHAPTERS; g_menuOpen = false; g_shopOpen = false; g_wishWallOpen = false; g_bellhomeDeskOpen = false; D.open = false; }
+            if ((down & KEY_ZL) && (held & KEY_ZR) && (held & KEY_SELECT) && !g_pauseOpen) { g_mode = GM_CHAPTERS; g_menuOpen = false; g_shopOpen = false; g_wishWallOpen = false; g_bellhomeDeskOpen = false; D.open = false; }
 
     if (g_fadeT > 0) { g_fadeT -= dt; if (g_fadeT < 0) g_fadeT = 0; }
             if (g_shakeT > 0) { g_shakeT -= dt; if (g_shakeT < 0) g_shakeT = 0; }
@@ -7808,8 +8153,51 @@ int main(void) {
                     burst_parts(22.0f, 6.8f, 4, 1.8f, 0.65f, 2.2f, -3.5f, 190, 235, 255);
                 }
             }
+            /* Sprintmaster Timed Race update inside sprintmaster_cave */
+            if (g_raceActive && !strcmp(R.id, "sprintmaster_cave")) {
+                g_raceT -= dt;
+                if (P.x >= 184.0f) {
+                    g_raceActive = false;
+                    float used = 20.0f - g_raceT;
+                    if (g_raceBest <= 0.0f || used < g_raceBest) g_raceBest = used;
+                    P.rosaries += 200;
+                    g_specialCharms |= (1u << 3); /* Sprintmaster Charm: +15% Speed */
+                    g_currencyT = 3.5f;
+                    ach_unlock(6);
+                    trigger_quest_banner(2, (g_lang == LANG_ZH) ? "纺络竞速冠军！" : "Sprintmaster Champion!",
+                                         (g_lang == LANG_ZH) ? "+200 念珠 · 移速永久+15%" : "+200 Rosaries · +15% Speed");
+                } else if (g_raceT <= 0.0f) {
+                    g_raceActive = false; g_raceT = 0.0f;
+                    trigger_quest_banner(3, (g_lang == LANG_ZH) ? "竞速超时！" : "Time's Up!",
+                                         (g_lang == LANG_ZH) ? "返回起点旗帜可再次挑战" : "Return to start banner to retry");
+                }
+            }
             update_npcs(dt);
-            if (g_bellhomeDeskOpen) {
+            if (g_tubeOpen) {
+                if (down & KEY_DUP)   { g_tubeSel = (g_tubeSel + NUM_TUBES - 1) % NUM_TUBES; ss_audio_sfx("hit"); }
+                if (down & KEY_DDOWN) { g_tubeSel = (g_tubeSel + 1) % NUM_TUBES; ss_audio_sfx("hit"); }
+                if (down & KEY_A) {
+                    if (g_tubeMask & (1u << g_tubeSel)) {
+                        g_tubeOpen = false;
+                        ach_unlock(14);
+                        ss_audio_sfx("bind");
+                        enter_room(TUBES[g_tubeSel].room, TUBES[g_tubeSel].x, TUBES[g_tubeSel].y, false);
+                    }
+                }
+                if (down & KEY_B) g_tubeOpen = false;
+            } else if (g_subOpen) {
+                if (down & KEY_DUP)   { g_subSel = (g_subSel + NUM_SUBS - 1) % NUM_SUBS; ss_audio_sfx("hit"); }
+                if (down & KEY_DDOWN) { g_subSel = (g_subSel + 1) % NUM_SUBS; ss_audio_sfx("hit"); }
+                if (down & KEY_A) {
+                    if (g_subMask & (1u << g_subSel)) {
+                        g_subOpen = false;
+                        ach_unlock(14);
+                        ss_audio_sfx("bind");
+                        enter_room(SUBS[g_subSel].room, SUBS[g_subSel].x, SUBS[g_subSel].y, false);
+                    }
+                }
+                if (down & KEY_B) g_subOpen = false;
+            } else if (g_bellhomeDeskOpen) {
                 if (down & (KEY_A | KEY_B)) g_bellhomeDeskOpen = false;
             } else if (g_wishWallOpen) {
                 if (down & KEY_DUP)   { g_wishWallSel = wishwall_step_idx(g_wishWallBoard, g_wishWallSel, -1); ss_audio_sfx("hit"); }
@@ -7935,10 +8323,18 @@ int main(void) {
                         if (g_mapPanY >  90.0f)  g_mapPanY =  90.0f;
                         if (down & KEY_A) { g_mapPanX = 0.0f; g_mapPanY = 0.0f; }
                     } else {
-                        if (down & KEY_DLEFT)  { g_jrnSel = (g_jrnSel + 15) % 16; ss_audio_sfx("hit"); }
-                        if (down & KEY_DRIGHT) { g_jrnSel = (g_jrnSel + 1) % 16;  ss_audio_sfx("hit"); }
-                        if (down & KEY_DUP)    { g_jrnSel = (g_jrnSel + 12) % 16; ss_audio_sfx("hit"); }
-                        if (down & KEY_DDOWN)  { g_jrnSel = (g_jrnSel + 4) % 16;  ss_audio_sfx("hit"); }
+                        if (down & KEY_X) { g_jrnModeLog = !g_jrnModeLog; ss_audio_sfx("hit"); }
+                        if (g_jrnModeLog) {
+                            if (g_nJrnLog > 0) {
+                                if (down & KEY_DUP)   { g_jrnLogSel = (g_jrnLogSel + g_nJrnLog - 1) % g_nJrnLog; ss_audio_sfx("hit"); }
+                                if (down & KEY_DDOWN) { g_jrnLogSel = (g_jrnLogSel + 1) % g_nJrnLog; ss_audio_sfx("hit"); }
+                            }
+                        } else {
+                            if (down & KEY_DLEFT)  { g_jrnSel = (g_jrnSel + 15) % 16; ss_audio_sfx("hit"); }
+                            if (down & KEY_DRIGHT) { g_jrnSel = (g_jrnSel + 1) % 16;  ss_audio_sfx("hit"); }
+                            if (down & KEY_DUP)    { g_jrnSel = (g_jrnSel + 12) % 16; ss_audio_sfx("hit"); }
+                            if (down & KEY_DDOWN)  { g_jrnSel = (g_jrnSel + 4) % 16;  ss_audio_sfx("hit"); }
+                        }
                     }
                     if (down & KEY_B) g_menuOpen = false;
                 }
@@ -8112,6 +8508,45 @@ int main(void) {
                                 }
                             }
                         }
+                        /* Ventrica Tubes, Bay Submersible, Deep Docks Diving Bell, & Sprintmaster Race Start */
+                        if (!acted) {
+                            for (int ti = 0; ti < NUM_TUBES; ti++) {
+                                if (!strcmp(TUBES[ti].room, R.id) && fabsf(P.x - TUBES[ti].x) < 2.8f && fabsf(P.y - TUBES[ti].y) < 3.5f) {
+                                    g_tubeMask |= (1u << ti) | 1u;
+                                    g_tubeSel = ti; g_tubeOpen = true;
+                                    ss_audio_sfx("hit"); acted = true; break;
+                                }
+                            }
+                        }
+                        if (!acted) {
+                            for (int si = 0; si < NUM_SUBS; si++) {
+                                if (!strcmp(SUBS[si].room, R.id) && fabsf(P.x - SUBS[si].x) < 3.0f && fabsf(P.y - SUBS[si].y) < 3.5f) {
+                                    g_subMask |= (1u << si) | 1u;
+                                    g_subSel = si; g_subOpen = true;
+                                    ss_audio_sfx("hit"); acted = true; break;
+                                }
+                            }
+                        }
+                        if (!acted && (!strcmp(R.id, "room_diving_bell") || !strcmp(R.id, "abyss_01"))) {
+                            float bx = !strcmp(R.id, "room_diving_bell") ? 26.0f : 22.0f;
+                            float by = !strcmp(R.id, "room_diving_bell") ? 4.0f : 6.0f;
+                            if (fabsf(P.x - bx) < 2.8f && fabsf(P.y - by) < 3.5f) {
+                                g_shakeT = 0.65f; ss_audio_sfx("roar");
+                                if (!strcmp(R.id, "room_diving_bell")) {
+                                    ach_unlock(11);
+                                    enter_room("abyss_01", 22.0f, 6.0f, false);
+                                } else {
+                                    enter_room("room_diving_bell", 26.0f, 4.0f, false);
+                                }
+                                acted = true;
+                            }
+                        }
+                        if (!acted && !strcmp(R.id, "sprintmaster_cave") && !g_raceActive && fabsf(P.x - 49.6f) < 3.2f) {
+                            g_raceActive = true; g_raceT = 20.0f;
+                            ss_audio_sfx("act_card1");
+                            snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "竞速开始！20秒内冲向右端终点！" : "GO! Reach the finish flag in 20s!");
+                            g_shopMsgT = 2.2f; acted = true;
+                        }
                         /* Direct interaction with the 3 authentic PC Wish Boards (bonetown / belltown / song_enclave) */
                         if (!acted) {
                             for (int wb = 0; wb < NUM_WISH_BOARDS; wb++) {
@@ -8176,6 +8611,7 @@ int main(void) {
                             for (int i = 0; i < R.nbenches; i++) {
                                 if (fabsf(P.x - R.benches[i].x) < 2.2f && fabsf(P.y - R.benches[i].y) < 2.5f) {
                                     P.hp = P.maxHp; P.silk = P.silkMax;
+                                    P.sitting = true; P.x = R.benches[i].x; P.vx = 0; P.vy = 0;
                                     if (tool_is_owned(2) || tool_is_owned(4)) {
                                         while (P.toolAmmo < 10 && (P.shards >= 2 || P.toolAmmo < 4)) {
                                             if (P.shards >= 2) P.shards -= 2;
@@ -8212,6 +8648,34 @@ int main(void) {
                                     g_activeNpcIdx = i;
                                     g_dlgHasShop = NPCS[i].isShop;
                                     if (NPCS[i].spriteId == 12) g_storyFlags |= STORY_MET_SHAKRA;
+                                    /* Authentic special NPC story/service gifts! */
+                                    if (!strcmp(NPCS[i].room, "belltown_room_doctor")) {
+                                        P.hp = P.maxHp; P.silk = P.silkMax;
+                                        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "雅纳碧医生为你清除了寄生诅咒 · 生命已恢复" : "Dr. Yarnaby cured your curse · Full Health");
+                                        g_shopMsgT = 2.6f;
+                                    } else if (!strcmp(NPCS[i].room, "bone_east_umbrella") && !P.hasBrolly) {
+                                        P.hasBrolly = true;
+                                        trigger_quest_banner(2, (g_lang == LANG_ZH) ? "漂泊者披风" : "Drifter's Cloak", (g_lang == LANG_ZH) ? "裁缝师为你缝制了滑翔披风！" : "Seamstress tailored your gliding cloak!");
+                                    } else if (!strcmp(NPCS[i].room, "peak_mask_maker") && !(g_npcGiftMask & 1u)) {
+                                        g_npcGiftMask |= 1u; unlock_pickup_kind("mask_shard");
+                                    } else if (!strcmp(NPCS[i].room, "room_pinstress") && !P.hasChargeSlash) {
+                                        P.hasChargeSlash = true;
+                                        trigger_quest_banner(2, (g_lang == LANG_ZH) ? "蓄力针击" : "Needle Strike", (g_lang == LANG_ZH) ? "针艺大师传授了蓄力斩 (长按Y)" : "Pinstress taught Needle Strike (Hold Y)");
+                                    } else if (!strcmp(NPCS[i].room, "room_caravan_interior") || !strcmp(NPCS[i].room, "greymoor_08")) {
+                                        P.toolAmmo = 10;
+                                        if (g_fleasRescued >= 3 && !(g_npcGiftMask & 2u)) {
+                                            g_npcGiftMask |= 2u; P.rosaries += 120; ach_unlock(10);
+                                            trigger_quest_banner(2, (g_lang == LANG_ZH) ? "跳蚤旅团谢礼" : "Caravan Reward", "+120 Rosaries · Flea Brew Refilled");
+                                        } else if (g_fleasRescued >= 6 && !(g_npcGiftMask & 4u)) {
+                                            g_npcGiftMask |= 4u; upgrade_silk_spool(1);
+                                            trigger_quest_banner(2, (g_lang == LANG_ZH) ? "蚤托邦祝福" : "Fleatopia Blessing", (g_lang == LANG_ZH) ? "灵丝上限 +1 · 秘酿已加满" : "Max Silk +1 · Brew Full");
+                                        }
+                                    } else if (!strcmp(NPCS[i].room, "halfway_01") && g_totalKills >= 20 && !(g_npcGiftMask & 8u)) {
+                                        g_npcGiftMask |= 8u; P.rosaries += 150; ach_unlock(5);
+                                        trigger_quest_banner(2, (g_lang == LANG_ZH) ? "努努的图鉴嘉奖" : "Nuu's Journal Reward", "+150 Rosaries");
+                                    } else if (!strcmp(NPCS[i].room, "bone_east_14b")) {
+                                        ach_unlock(13);
+                                    }
                                     snprintf(g_shopTitle, sizeof g_shopTitle, "%s", nm);
                                     dialogue_open(nm, NPCS[i].sheet, NPCS[i].key);
 #ifdef __HOST__
@@ -8256,8 +8720,12 @@ int main(void) {
                         if ((held & KEY_DLEFT) || cp.dx < -30) move = -1;
                         else if ((held & KEY_DRIGHT) || cp.dx > 30) move = 1;
                         bool jumpHeld = (held & kJump) != 0;
-                        bool upHeldNow = (held & KEY_DUP) != 0;
-                        bool downHeldNow = (held & KEY_DDOWN) != 0;
+                        bool upHeldNow = ((held & KEY_DUP) != 0) || (cp.dy > 55);
+                        bool downHeldNow = ((held & KEY_DDOWN) != 0) || (cp.dy < -55);
+                        if (P.sitting && (fabsf(move) > 0.1f || (down & (kJump | kDash | kAtk | kSkill)))) {
+                            P.sitting = false;
+                        }
+                        if (P.sitting) { move = 0.0f; jumpHeld = false; }
                         if (down & kJump) { g_bufJump = true; if (g_tutStep == 2) g_tutStep = 3; }
                         if ((down & kDash) && g_weakT <= 0.0f) g_bufDash = true;
                         if ((down & kAtk) && g_weakT <= 0.0f) { g_bufSlash = true; if (g_tutStep == 3) g_tutStep = 4; }
