@@ -9,8 +9,11 @@
 #include "ext/stb_vorbis.c"
 
 #define BGM_CH       0
+#define ATMOS_CH     1
 #define BGM_BUFS     3
 #define BGM_SAMPLES  4096
+#define ATMOS_BUFS   2
+#define ATMOS_SAMPLES 2048
 #define SFX_CH0      2
 #define SFX_CHN      8
 #define MAX_SFX      48
@@ -29,6 +32,13 @@ static ndspWaveBuf g_bgmWb[BGM_BUFS];
 static int g_bgmCh = 1, g_bgmRate = 22050;
 static bool g_bgmLoop = true;
 static char g_curBgm[64];
+
+static stb_vorbis *g_av = NULL;
+static u8 *g_atmosFile = NULL;
+static s16 *g_atmosPcm = NULL;
+static ndspWaveBuf g_atmosWb[ATMOS_BUFS];
+static int g_atmosCh = 1, g_atmosRate = 22050;
+static char g_curAtmos[64];
 
 static SfxClip g_sfx[MAX_SFX];
 static int g_nSfx = 0;
@@ -74,6 +84,22 @@ static void bgm_fill(ndspWaveBuf *wb) {
     ndspChnWaveBufAdd(BGM_CH, wb);
 }
 
+static void atmos_fill(ndspWaveBuf *wb) {
+    if (!g_av) return;
+    s16 *out = (s16 *)wb->data_pcm16;
+    int got = 0;
+    while (got < ATMOS_SAMPLES) {
+        int n = stb_vorbis_get_samples_short_interleaved(
+            g_av, g_atmosCh, out + got * g_atmosCh, (ATMOS_SAMPLES - got) * g_atmosCh);
+        if (n <= 0) { stb_vorbis_seek_start(g_av); continue; }
+        got += n;
+    }
+    if (got <= 0) return;
+    wb->nsamples = (u32)got;
+    DSP_FlushDataCache(out, (u32)(got * g_atmosCh * 2));
+    ndspChnWaveBufAdd(ATMOS_CH, wb);
+}
+
 void ss_audio_init(void) {
     if (R_FAILED(ndspInit())) return;
     g_ok = true;
@@ -84,6 +110,14 @@ void ss_audio_init(void) {
             memset(&g_bgmWb[i], 0, sizeof(ndspWaveBuf));
             g_bgmWb[i].data_vaddr = g_bgmPcm + i * BGM_SAMPLES * 2;
             g_bgmWb[i].status = NDSP_WBUF_DONE;
+        }
+    }
+    g_atmosPcm = linearAlloc(ATMOS_BUFS * ATMOS_SAMPLES * 2 * sizeof(s16));
+    if (g_atmosPcm) {
+        for (int i = 0; i < ATMOS_BUFS; i++) {
+            memset(&g_atmosWb[i], 0, sizeof(ndspWaveBuf));
+            g_atmosWb[i].data_vaddr = g_atmosPcm + i * ATMOS_SAMPLES * 2;
+            g_atmosWb[i].status = NDSP_WBUF_DONE;
         }
     }
     load_sfx("slash",     "romfs:/audio/slash.pcm");
@@ -182,11 +216,71 @@ void ss_audio_bgm(const char *path, bool loop, float vol) {
     }
 }
 
+void ss_audio_stop_atmos(void) {
+    if (!g_ok) return;
+    g_curAtmos[0] = 0;
+    ndspChnWaveBufClear(ATMOS_CH);
+    if (g_av) { stb_vorbis_close(g_av); g_av = NULL; }
+    if (g_atmosFile) { free(g_atmosFile); g_atmosFile = NULL; }
+}
+
+void ss_audio_atmos(const char *path, float vol) {
+    if (!g_ok || !g_atmosPcm) return;
+    if (!path || !*path) { ss_audio_stop_atmos(); return; }
+    if (!strcmp(g_curAtmos, path)) return;
+    strncpy(g_curAtmos, path, sizeof(g_curAtmos) - 1);
+    g_curAtmos[sizeof(g_curAtmos) - 1] = 0;
+
+    ndspChnWaveBufClear(ATMOS_CH);
+    if (g_av) { stb_vorbis_close(g_av); g_av = NULL; }
+    if (g_atmosFile) { free(g_atmosFile); g_atmosFile = NULL; }
+
+    FILE *f = fopen(path, "rb");
+    if (!f) { g_curAtmos[0] = 0; return; }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || sz > 512 * 1024) { fclose(f); g_curAtmos[0] = 0; return; }
+    g_atmosFile = malloc((size_t)sz);
+    if (!g_atmosFile) { fclose(f); g_curAtmos[0] = 0; return; }
+    fread(g_atmosFile, 1, (size_t)sz, f);
+    fclose(f);
+
+    int err = 0;
+    g_av = stb_vorbis_open_memory(g_atmosFile, (int)sz, &err, NULL);
+    if (!g_av) { free(g_atmosFile); g_atmosFile = NULL; g_curAtmos[0] = 0; return; }
+    stb_vorbis_info info = stb_vorbis_get_info(g_av);
+    g_atmosCh = (info.channels > 2) ? 2 : (info.channels < 1 ? 1 : info.channels);
+    g_atmosRate = info.sample_rate;
+
+    ndspChnReset(ATMOS_CH);
+    ndspChnSetInterp(ATMOS_CH, NDSP_INTERP_LINEAR);
+    ndspChnSetRate(ATMOS_CH, (float)g_atmosRate);
+    ndspChnSetFormat(ATMOS_CH, g_atmosCh == 2 ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
+    float mix[12] = {0};
+    mix[0] = mix[1] = vol;
+    ndspChnSetMix(ATMOS_CH, mix);
+
+    for (int i = 0; i < ATMOS_BUFS; i++) {
+        g_atmosWb[i].status = NDSP_WBUF_DONE;
+        atmos_fill(&g_atmosWb[i]);
+    }
+}
+
 void ss_audio_update(void) {
-    if (!g_ok || !g_v) return;
-    for (int i = 0; i < BGM_BUFS; i++) {
-        if (g_bgmWb[i].status == NDSP_WBUF_DONE) {
-            bgm_fill(&g_bgmWb[i]);
+    if (!g_ok) return;
+    if (g_v) {
+        for (int i = 0; i < BGM_BUFS; i++) {
+            if (g_bgmWb[i].status == NDSP_WBUF_DONE) {
+                bgm_fill(&g_bgmWb[i]);
+            }
+        }
+    }
+    if (g_av) {
+        for (int i = 0; i < ATMOS_BUFS; i++) {
+            if (g_atmosWb[i].status == NDSP_WBUF_DONE) {
+                atmos_fill(&g_atmosWb[i]);
+            }
         }
     }
 }
@@ -217,7 +311,11 @@ void ss_audio_sfx(const char *name) {
 void ss_audio_exit(void) {
     if (!g_ok) return;
     ndspChnWaveBufClear(BGM_CH);
+    ndspChnWaveBufClear(ATMOS_CH);
     if (g_v) { stb_vorbis_close(g_v); g_v = NULL; }
+    if (g_av) { stb_vorbis_close(g_av); g_av = NULL; }
+    if (g_atmosFile) { free(g_atmosFile); g_atmosFile = NULL; }
+    if (g_atmosPcm) { linearFree(g_atmosPcm); g_atmosPcm = NULL; }
     if (g_bgmFile) { free(g_bgmFile); g_bgmFile = NULL; }
     if (g_bgmPcm) { linearFree(g_bgmPcm); g_bgmPcm = NULL; }
     for (int i = 0; i < g_nSfx; i++) {

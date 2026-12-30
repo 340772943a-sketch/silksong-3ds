@@ -494,6 +494,35 @@ static int   g_storyDlgStage = 0; /* 1..3 chains BB_CARETAKER_MEET_1..3 */
 static u32   g_mapsOwnedMask = 0; /* bit i = owns map for region id i (0..15) */
 static float g_bugCryCd = 0.0f;   /* cooldown between ambient bug aggro/attack cries */
 
+/* Authentic Silksong Quests / Wishes, Economy, & Bellhome State */
+static u32   g_questsAccepted  = 0; /* bitmask of accepted quests (0..11) */
+static u32   g_questsCompleted = 0; /* bitmask of completed quests (0..11) */
+static int   g_courierHp       = 0; /* fragile parcel integrity (0..3) while Courier Wish active */
+static u32   g_specialCharms   = 0; /* bit0=Druid's Eye, bit1=Magnetite Brooch, bit2=Magma Bell */
+static int   g_relicsHeld      = 0;
+static int   g_relicsSold      = 0;
+static int   g_craftmetal      = 0;
+static int   g_paleOil         = 0;
+static int   g_simpleKeys      = 0;
+static int   g_needleTier      = 0; /* 0..4 Plinney needle upgrades */
+static u32   g_bellhomeMask    = 0; /* bit0=Unlocked, bit1=Desk, bit2=Gramophone, bit3=Spa, bit4=Lacquer */
+static int   g_gramoTrack      = 0;
+static float g_spaTickT        = 0.0f;
+
+static bool  g_wishWallOpen     = false;
+static int   g_wishWallBoard    = 0; /* 0=bonetown, 1=belltown, 2=song_enclave */
+static int   g_wishWallSel      = 0;
+static bool  g_bellhomeDeskOpen = false;
+static int   g_questTabSel      = 0;
+
+/* Animated "New Wish / Wish Granted" HUD Banner */
+static float g_questBannerT     = 0.0f;
+static int   g_questBannerKind  = 0; /* 1=Accepted, 2=Completed, 3=Updated */
+static char  g_questBannerTitle[96] = "";
+static char  g_questBannerSub[96]   = "";
+static void  quests_on_enter_room(const char *id);
+static void  quests_check_auto(void);
+
 static bool spr_load(SpriteSet *s, const char *path) {
     memset(s, 0, sizeof *s);
     size_t sz = 0;
@@ -1180,9 +1209,9 @@ static bool layer_ensure_tile(Room *r, Layer *L, int idx) {
         if (!room_evict_lru_tile(r)) return false;
     }
     unsigned int outLen = rawSz;
-    int rc = hk_zlib_uncompress(L->tex[idx].data ? (u8 *)L->tex[idx].data : g_tileDecBuf, &outLen, r->lyrFile + L->offs[idx], L->csz[idx]);
+    if (!L->tex[idx].data) { C3D_TexDelete(&L->tex[idx]); return false; }
+    int rc = hk_zlib_uncompress((u8 *)L->tex[idx].data, &outLen, r->lyrFile + L->offs[idx], L->csz[idx]);
     if (rc != 0) { C3D_TexDelete(&L->tex[idx]); return false; }
-    if (!L->tex[idx].data) memcpy(L->tex[idx].data, g_tileDecBuf, rawSz);
     GSPGPU_FlushDataCache(L->tex[idx].data, rawSz);
     C3D_TexSetFilter(&L->tex[idx], GPU_LINEAR, GPU_LINEAR);
     C3D_TexSetWrap(&L->tex[idx], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
@@ -1839,6 +1868,31 @@ static void play_room_bgm(const char *id) {
     else ss_audio_bgm("romfs:/audio/bgm_moss.ogg", true, 0.55f);
 }
 
+static void play_room_atmos(const char *id) {
+    /* Layer the 21 authentic PC atmos_*.ogg ambient loops on NDSP Channel 1 */
+    const char *p = NULL;
+    if (!strncmp(id, "tut_", 4) || !strncmp(id, "mosstown", 8)) p = "romfs:/audio/sfx/atmos_moss_cave.ogg";
+    else if (!strcmp(id, "room_forge") || !strncmp(id, "dock_", 5)) p = "romfs:/audio/sfx/atmos_deep_docks_interior.ogg";
+    else if (!strncmp(id, "bone_east", 9)) p = "romfs:/audio/sfx/atmos_lava_far.ogg";
+    else if (!strcmp(id, "bonetown") || !strncmp(id, "bone_", 5)) p = "romfs:/audio/sfx/atmos_blasted_steps.ogg";
+    else if (!strncmp(id, "shell", 5)) p = "romfs:/audio/sfx/atmos_shellwood.ogg";
+    else if (!strncmp(id, "grey", 4) || !strncmp(id, "halfway", 7)) p = "romfs:/audio/sfx/atmos_greymoor_interior.ogg";
+    else if (!strncmp(id, "swamp", 5) || !strncmp(id, "shadow", 6)) p = "romfs:/audio/sfx/atmos_swamp.ogg";
+    else if (!strncmp(id, "coral", 5)) p = "romfs:/audio/sfx/atmos_coral_gorge.ogg";
+    else if (!strncmp(id, "cog_", 4)) p = "romfs:/audio/sfx/atmos_cogwork_core.ogg";
+    else if (!strncmp(id, "weave", 5)) p = "romfs:/audio/sfx/atmos_weavers.ogg";
+    else if (!strncmp(id, "dust_maze", 9)) p = "romfs:/audio/sfx/atmos_mistmaze.ogg";
+    else if (!strncmp(id, "tube_", 5) || strstr(id, "_tube")) p = "romfs:/audio/sfx/atmos_inside_vent.ogg";
+    else if (!strncmp(id, "cradle", 6) || !strncmp(id, "peak", 4)) p = "romfs:/audio/sfx/atmos_citadel_outside.ogg";
+    else if (!strncmp(id, "song", 4) || !strncmp(id, "library", 7) || !strncmp(id, "hang_", 5) || !strncmp(id, "ward_", 5)) p = "romfs:/audio/sfx/atmos_citadel_halls.ogg";
+    else if (!strncmp(id, "wilds", 5) || !strncmp(id, "ant_", 4)) p = "romfs:/audio/sfx/atmos_wilds.ogg";
+    else if (!strncmp(id, "bay_", 4)) p = "romfs:/audio/sfx/atmos_thunder_storm.ogg";
+    else if (!strncmp(id, "bell", 4)) p = "romfs:/audio/sfx/atmos_shellwood_no_wind.ogg";
+    else if (!strncmp(id, "abyss", 5)) p = "romfs:/audio/sfx/atmos_lava_near_big.ogg";
+    else p = "romfs:/audio/sfx/atmos_moss_cave.ogg";
+    ss_audio_atmos(p, 0.24f);
+}
+
 static int   g_lastAreaId = -1;
 static float g_areaBannerT = 0.0f;
 static char  g_areaTitle[64] = "";
@@ -2017,6 +2071,8 @@ static void enter_room_gate(const char *id, const char *entryGate) {
     spawn_enemies_for_room(id);
     room_prewarm_viewport(&R, camx, camy, 20);
     play_room_bgm(id);
+    play_room_atmos(id);
+    quests_on_enter_room(id);
 #ifdef __HOST__
     if (P.hasQuill) HMET.roomsMapped++;
 #endif
@@ -2065,6 +2121,8 @@ static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     spawn_enemies_for_room(id);
     room_prewarm_viewport(&R, camx, camy, 20);
     play_room_bgm(id);
+    play_room_atmos(id);
+    quests_on_enter_room(id);
 #ifdef __HOST__
     if (P.hasQuill) HMET.roomsMapped++;
 #endif
@@ -2113,6 +2171,14 @@ static void player_init_new_game(void) {
     memset(g_collectedLog, 0, sizeof g_collectedLog);
     g_storyFlags = 0;
     g_mapsOwnedMask = 0;
+    g_questsAccepted = (1u << 0); /* Auto-accept Main Quest: Great Citadel */
+    g_questsCompleted = 0;
+    g_courierHp = 0;
+    g_specialCharms = 0;
+    g_relicsHeld = 0; g_relicsSold = 0;
+    g_craftmetal = 0; g_paleOil = 0; g_simpleKeys = 0; g_needleTier = 0;
+    g_bellhomeMask = 0; g_gramoTrack = 0; g_spaTickT = 0.0f;
+    g_wishWallOpen = false; g_bellhomeDeskOpen = false; g_questBannerT = 0.0f;
     g_weakT = 0.0f; g_weakShakeCd = 0.0f; g_weakMode = 0;
     g_faintT = 0.0f; g_storyDlgStage = 0;
     g_roomsVisited = 0; memset(g_visitedRooms, 0, sizeof g_visitedRooms);
@@ -2212,22 +2278,22 @@ typedef struct {
 } NpcDef;
 
 static const NpcDef NPCS[] = {
-    { "bonetown",                277.1f,  6.0f, "佩布 (骨底商店)", "Pebb (Shop)",        "Pebb (Tienda)",     "Bonebottom", "BB_FIXER_ACT3_MEET",           true,  0.0f, 1,  0, 0,                   0 },
-    { "bonetown",                286.4f,  6.0f, "修补匠 (菲克瑟)", "Fixer Pilgrim",      "Reparador",         "Bonebottom", "BB_CARETAKER_BASEMENT_REPEAT", false, 3.0f, 0,  1, STORY_BONETOWN_WEAK, 0 },
-    { "bonetown",                246.0f,  6.0f, "朝圣者",          "Pilgrim",            "Peregrino",         "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",    false, 4.5f, 0,  2, STORY_BONETOWN_WEAK, 0 },
-    { "mosstown_02c",             45.7f,  2.0f, "苔藓德鲁伊",      "Moss Druid (Shop)",  "Druida (Tienda)",   "Bonebottom", "MOSSCREEP_MEET_ALT",           true,  0.0f, 5,  3, 0,                   0 },
-    { "belltown",                 55.4f,  6.0f, "钟心镇商店",      "Belltown Shop",      "Tienda Campana",    "Belltown",   "COURIER_SHOP_REPEAT_ACT3",     true,  0.0f, 1,  4, 0,                   0 },
-    { "belltown",                 76.7f,  6.0f, "钟心迎宾员",      "Belltown Greeter",   "Anfitrión Campana", "Belltown",   "BELLHERMIT_MEET",              false, 3.5f, 0,  5, 0,                   0 },
-    { "room_forge",              114.2f, 31.0f, "锻造之女",        "Forge Daughter",     "Hija de Forja",     "Bonebottom", "BB_FIXER_ACT3_MEET",           true,  0.0f, 3,  6, 0,                   0 },
+    { "bonetown",                277.1f,  6.0f, "佩布 (骨底商店)", "Pebb (Shop)",        "Pebb (Tienda)",     "Bonebottom", "BB_SHOPKEEP_MEET",             true,  0.0f, 1,  0, 0,                   0 },
+    { "bonetown",                286.4f,  6.0f, "修补匠 (菲克瑟)", "Fixer Pilgrim",      "Reparador",         "Bonebottom", "BB_FIXER_GENERIC",             false, 3.0f, 0,  1, STORY_BONETOWN_WEAK, 0 },
+    { "bonetown",                246.0f,  6.0f, "朝圣者",          "Pilgrim",            "Peregrino",         "Bonebottom", "BB_RESIDENT_PILGRIMSREST",     false, 4.5f, 0,  2, STORY_BONETOWN_WEAK, 0 },
+    { "mosstown_02c",             45.7f,  2.0f, "苔藓德鲁伊",      "Moss Druid",         "Druida del Musgo",  "Bonebottom", "MOSSCREEP_MEET_ALT",           true,  0.0f, 5,  3, 0,                   0 },
+    { "belltown",                 55.4f,  6.0f, "弗雷 (钟心商店)", "Frey (Belltown)",    "Frey (Tienda)",     "Belltown",   "SHOPKEEP_MEET_ALT",            true,  0.0f, 6,  4, 0,                   0 },
+    { "belltown",                 76.7f,  6.0f, "帕沃 (钟心迎宾)", "Pavo (Greeter)",     "Pavo (Anfitrión)",  "Belltown",   "GREETER_MEET_ACT3",            false, 3.5f, 0,  5, 0,                   0 },
+    { "room_forge",              114.2f, 31.0f, "熔炉之女",        "Forge Daughter",     "Hija de Forja",     "Forge",      "FORGE_DAUGHTER_MEET_1",        true,  0.0f, 3,  6, 0,                   0 },
     { "hang_13",                  74.2f, 35.0f, "圣堡管理员",      "Citadel Admin",      "Admin. Ciudadela",  "City",       "COG_STATUE_ALL_TALK_B",        false, 0.0f, 0,  7, 0,                   0 },
-    { "library_08",               29.5f,  5.0f, "管理员",          "Librarian",          "Bibliotecario",     "City",       "LIBRARIAN_NO_RELICS_FULL",     false, 3.5f, 0,  8, 0,                   0 },
+    { "library_08",               29.5f,  5.0f, "书库守密人",      "Vaultkeeper",        "Bibliotecario",     "City",       "LIBRARIAN_NO_RELICS_FULL",     false, 3.5f, 0,  8, 0,                   0 },
     { "bay_01",                  149.7f,  9.0f, "船虫",            "Boatbug",            "Bichobarco",        "Bay",        "BOATBUG_RETURN_DECLINE",       false, 0.0f, 0,  9, 0,                   0 },
-    { "bone_01",                  68.4f,  6.0f, "谢尔玛",          "Sherma",             "Sherma",            "Bonebottom", "BB_CARETAKER_BASEMENT_REPEAT", false, 3.0f, 0, 11, 0,                   0 },
-    { "bone_04",                  56.8f, 12.0f, "沙克拉 (制图师)", "Shakra (Maps)",      "Shakra (Mapas)",    "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",    true,  0.0f, 2, 12, 0,                   STORY_MET_SHAKRA },
-    { "bonetown",                295.7f, 23.0f, "沙克拉 (制图师)", "Shakra (Maps)",      "Shakra (Mapas)",    "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",    true,  0.0f, 2, 12, STORY_MET_SHAKRA,    0 },
-    { "belltown_room_relic",      26.3f,  6.0f, "遗物学者",        "Relic Seeker",       "Buscador Reliquias","Belltown",   "BELLHERMIT_MEET",              false, 2.5f, 0, 13, 0,                   0 },
-    { "belltown_room_pinsmith",   25.8f,  6.0f, "普林尼 (钉匠)",   "Plinney (Pinmaster)","Plinney (Agujas)",  "Belltown",   "COURIER_SHOP_REPEAT_ACT3",     true,  0.0f, 4, 14, 0,                   0 },
-    { "bay_shop",                 18.4f,  5.0f, "海湾商人",        "Bay Shopkeeper",     "Mercader Bahía",    "Bay",        "BOATBUG_RETURN_DECLINE",       true,  0.0f, 5, 15, 0,                   0 },
+    { "bone_01",                  68.4f,  6.0f, "谢尔玛",          "Sherma",             "Sherma",            "Wanderers",  "SHERMA_BONEGATE_MEET_3",       false, 3.0f, 0, 11, 0,                   0 },
+    { "bone_04",                  56.8f, 12.0f, "沙克拉 (制图师)", "Shakra (Maps)",      "Shakra (Mapas)",    "Wanderers",  "MAPPER_MEET_BONE_1A",          true,  0.0f, 2, 12, 0,                   STORY_MET_SHAKRA },
+    { "bonetown",                295.7f, 23.0f, "沙克拉 (制图师)", "Shakra (Maps)",      "Shakra (Mapas)",    "Wanderers",  "MAPPER_MEET_BONE_1A",          true,  0.0f, 2, 12, STORY_MET_SHAKRA,    0 },
+    { "belltown_room_relic",      26.3f,  6.0f, "斯克朗奇 (遗物)", "Scrounge (Relics)",  "Scrounge (Rel.)",   "Belltown",   "RELIC_DEALER_MEET",            true,  2.5f, 7, 13, 0,                   0 },
+    { "belltown_room_pinsmith",   25.8f,  6.0f, "普林尼 (针匠)",   "Plinney (Pinmaster)","Plinney (Agujas)",  "Belltown",   "PINSMITH_QUEST_REPEAT",        true,  0.0f, 4, 14, 0,                   0 },
+    { "bay_shop",                 18.4f,  5.0f, "海湾商人",        "Bay Shopkeeper",     "Mercader Bahía",    "Bay",        "BAY_SHOP_MEET",                true,  0.0f, 1, 15, 0,                   0 },
 };
 #define NUM_NPCS ((int)(sizeof(NPCS)/sizeof(NPCS[0])))
 
@@ -2257,23 +2323,237 @@ static bool npc_is_visible(int i) {
     return true;
 }
 
+/* ==================== Authentic Silksong Quests / Wishes & Wish Walls ==================== */
+typedef struct {
+    const char *room;
+    float x, y;
+    const char *nameZh, *nameEn, *nameEs;
+} WishBoardDef;
+
+static const WishBoardDef WISH_BOARDS[] = {
+    { "bonetown",     285.6f, 6.0f, "骸底镇祈愿墙",   "Bone Bottom Wish Wall", "Muro de Deseos (Hueso)" },
+    { "belltown",      49.0f, 6.0f, "钟心镇祈愿墙",   "Bellhart Wish Wall",    "Muro de Deseos (Campana)" },
+    { "song_enclave",  71.8f, 6.0f, "圣歌盟地祈愿墙", "Songclave Wish Wall",   "Muro de Deseos (Canto)" },
+};
+#define NUM_WISH_BOARDS ((int)(sizeof(WISH_BOARDS)/sizeof(WISH_BOARDS[0])))
+
+typedef struct {
+    int board; /* -1=Main Story, 0=bonetown, 1=belltown, 2=song_enclave */
+    const char *trSheet, *trTitleKey, *trDescKey;
+    const char *fbTitleZh, *fbTitleEn;
+    const char *fbDescZh, *fbDescEn;
+    const char *rewZh, *rewEn;
+    int goal;
+    int kind; /* 0=StoryCitadel, 1=StoryEnding, 2=MossBerry, 3=DonateShards, 4=Kills, 5=Fleas, 6=DonateRosaries, 7=VisitShellwood, 8=CourierBonebottom, 9=PaleOil */
+} QuestDef;
+
+static const QuestDef QUESTS[] = {
+    { -1, "Quests", "MQ_CITADEL_SEEKER_NAME", "MQ_CITADEL_SEEKER_DESC",
+      "至伟圣堡", "The Great Citadel", "攀越纺络各地，抵达王国之巅的圣堡。", "Ascend Pharloom to reach the Citadel.",
+      "主线 · +100 念珠", "Main · +100 Rosaries", 1, 0 },
+    { -1, "Quests", "MQ_CITADEL_INVESTIGATE_NAME", "MQ_CITADEL_ASCENT_DESC_SILK",
+      "寂静圣堡", "Silent Citadel", "直面导致纺络陷入丝咒的元凶。", "Confront the source of Pharloom's haunting.",
+      "主线 · +300 念珠", "Main · +300 Rosaries", 1, 1 },
+    {  0, "Bonebottom", NULL, "MOSSCREEP_WISHWALL",
+      "采摘苔莓", "Berry Picking", "为苔藓德鲁伊采集 3 颗珍贵的苔莓。", "Gather 3 Mossberries for the Moss Druid.",
+      "德鲁伊之眼 +80 念珠", "Druid's Eye +80 Ros.", 3, 2 },
+    {  0, "Bonebottom", NULL, "BB_FIXER_Q1_UNACCEPTED",
+      "骸底镇修缮", "Bone Bottom Repairs", "向骸底镇祈愿墙捐献 60 枚甲壳碎片协助重建。", "Donate 60 Shell Shards to rebuild Bone Bottom.",
+      "+60 念珠 · 营地修复", "+60 Ros. · Camp Fixed", 60, 3 },
+    {  0, "Quests", NULL, "QUEST_PILGRIM_RAGS_DESC_WALL",
+      "朝圣者的衣钵", "Garb of the Pilgrims", "击败 8 名受丝咒侵蚀的敌人以解脱朝圣者。", "Defeat 8 haunted foes across Pharloom.",
+      "+90 念珠 · 纺丝碎片", "+90 Ros. · Spool Frag", 8, 4 },
+    {  0, "Quests", "QUEST_ROCK_ROLLERS_TITLE", "QUEST_ROCK_ROLLERS_DESC_WALL",
+      "爆燃燧甲虫", "Volatile Flintbeetles", "在髓骨洞窟等地狩猎并累计击败 15 名敌人。", "Hunt enemies across The Marrow (15 kills).",
+      "+120 念珠 · 工艺金属", "+120 Ros. · Craftmetal", 15, 4 },
+    {  0, "Quests", NULL, NULL,
+      "迷途的跳蚤", "The Lost Fleas", "在纺络各地寻找并解救 3 只迷失的跳蚤。", "Find and rescue 3 Lost Fleas across Pharloom.",
+      "+120 念珠 · 跳蚤酿剂", "+120 Ros. · Flea Brew", 3, 5 },
+    {  1, "Quests", "QUEST_BELL_HOUSE_CONT_TITLE", NULL,
+      "钟心荣光", "Bellhart's Glory", "捐献 100 念珠修复钟心镇，获赠大黄蜂的专属钟居！", "Donate 100 Rosaries to earn Hornet's Bellhome!",
+      "解锁大黄蜂钟居", "Unlock Bellhome", 100, 6 },
+    {  1, "Quests", NULL, "QUEST_SAVE_COURIER_SHORT_DESC",
+      "失踪的信使", "My Missing Courier", "前往甲木林 (Shellwood) 搜寻失踪信使蒂普的踪迹。", "Search Shellwood for the missing courier Tipp.",
+      "+100 念珠 · 解锁配送", "+100 Ros. · Couriers", 1, 7 },
+    {  1, "Quests", "QUEST_COURIER_BONEBOTTOM_NAME", NULL,
+      "骸底镇补给", "Bone Bottom Supplies", "易碎配送！携带物资从钟心镇送至骸底镇祈愿墙（限受击<3次）。", "Fragile! Deliver parcel to Bone Bottom (<3 hits).",
+      "+180 念珠", "+180 Rosaries", 1, 8 },
+    {  1, "Belltown", NULL, "PINSMITH_QUEST_REPEAT",
+      "针匠的秘油", "Pinmaster's Oil", "寻得苍白之油 (Pale Oil) 并带给针匠普林尼锻造。", "Bring Pale Oil to Plinney in Bellhart.",
+      "免费苍白锻造 +6伤", "Free Pale Forge +6 DMG", 1, 9 },
+    {  2, "Quests", NULL, "Q_SOUL_SNARE_PRE_DESC_WALL",
+      "圣歌盟地重建", "Songclave Restoration", "向圣歌盟地祈愿墙捐献 100 枚甲壳碎片支援圣堡营地。", "Donate 100 Shell Shards to fortify Songclave.",
+      "+250 念珠 · 面具碎片", "+250 Ros. · Mask Shard", 100, 3 },
+};
+#define NUM_QUESTS ((int)(sizeof(QUESTS)/sizeof(QUESTS[0])))
+
+static const char *quest_title(int qi) {
+    if (qi < 0 || qi >= NUM_QUESTS) return "";
+    const QuestDef *q = &QUESTS[qi];
+    if (q->trTitleKey) {
+        const char *v = ss_tr(q->trSheet, q->trTitleKey);
+        if (v && v[0] && strcmp(v, q->trTitleKey) != 0) return v;
+    }
+    return (g_lang == LANG_ZH) ? q->fbTitleZh : q->fbTitleEn;
+}
+
+static const char *quest_desc(int qi) {
+    if (qi < 0 || qi >= NUM_QUESTS) return "";
+    const QuestDef *q = &QUESTS[qi];
+    if (q->trDescKey) {
+        const char *v = ss_tr(q->trSheet, q->trDescKey);
+        if (v && v[0] && strcmp(v, q->trDescKey) != 0) return v;
+    }
+    return (g_lang == LANG_ZH) ? q->fbDescZh : q->fbDescEn;
+}
+
+static bool visited_prefix(const char *pref) {
+    size_t n = strlen(pref);
+    for (int i = 0; i < g_roomsVisited; i++) {
+        if (!strncmp(g_visitedRooms[i], pref, n)) return true;
+    }
+    return false;
+}
+
+static int quest_progress(int qi) {
+    if (qi < 0 || qi >= NUM_QUESTS) return 0;
+    const QuestDef *q = &QUESTS[qi];
+    switch (q->kind) {
+        case 0: return (g_storyFlags & STORY_CITADEL_ARRIVE) ? 1 : 0;
+        case 1: return (g_storyFlags & STORY_ENDING_A) ? 1 : 0;
+        case 2: return g_mossBerries;
+        case 3: return P.shards;
+        case 4: return g_totalKills;
+        case 5: return g_fleasRescued;
+        case 6: return P.rosaries;
+        case 7: return visited_prefix("shellwood_") ? 1 : 0;
+        case 8: return (g_courierHp > 0 && !strcmp(R.id, "bonetown")) ? 1 : 0;
+        case 9: return g_paleOil;
+        default: return 0;
+    }
+}
+
+static void trigger_quest_banner(int kind, const char *title, const char *sub) {
+    g_questBannerKind = kind;
+    g_questBannerT = 3.6f;
+    snprintf(g_questBannerTitle, sizeof g_questBannerTitle, "%s", title ? title : "");
+    snprintf(g_questBannerSub, sizeof g_questBannerSub, "%s", sub ? sub : "");
+    ss_audio_sfx(kind == 2 ? "act_card1" : "pickup");
+    burst_parts(P.x, P.y + 1.2f, 18, 5.5f, 0.55f, 2.8f, -2.5f, 255, 232, 165);
+}
+
+static void quest_accept(int qi) {
+    if (qi < 0 || qi >= NUM_QUESTS) return;
+    if ((g_questsAccepted & (1u << qi)) || (g_questsCompleted & (1u << qi))) return;
+    g_questsAccepted |= (1u << qi);
+    if (QUESTS[qi].kind == 8) g_courierHp = 3;
+    const char *sub = (g_lang == LANG_ZH) ? "已承接祈愿 · 查看背包[祈愿]页" : "Wish Promised · Check Wishes tab";
+    trigger_quest_banner(1, quest_title(qi), sub);
+}
+
+static void upgrade_silk_spool(int delta);
+
+static bool quest_can_turn_in(int qi) {
+    if (qi < 0 || qi >= NUM_QUESTS) return false;
+    if (!(g_questsAccepted & (1u << qi)) || (g_questsCompleted & (1u << qi))) return false;
+    return quest_progress(qi) >= QUESTS[qi].goal;
+}
+
+static bool quest_complete(int qi) {
+    if (qi < 0 || qi >= NUM_QUESTS) return false;
+    if (g_questsCompleted & (1u << qi)) return false;
+    const QuestDef *q = &QUESTS[qi];
+    if (q->kind == 3 && P.shards < q->goal) return false;
+    if (q->kind == 6 && P.rosaries < q->goal) return false;
+    if (quest_progress(qi) < q->goal) return false;
+    if (q->kind == 3) P.shards -= q->goal;
+    if (q->kind == 6) P.rosaries -= q->goal;
+    if (q->kind == 9 && g_paleOil > 0) g_paleOil--;
+    if (q->kind == 8) g_courierHp = 0;
+
+    g_questsAccepted |= (1u << qi);
+    g_questsCompleted |= (1u << qi);
+    g_currencyT = 3.5f;
+
+    /* Grant authentic rewards */
+    switch (qi) {
+        case 0: P.rosaries += 100; g_questsAccepted |= (1u << 1); break;
+        case 1: P.rosaries += 300; break;
+        case 2: g_specialCharms |= (1u << 0); P.rosaries += 80; break; /* Druid's Eye */
+        case 3: P.rosaries += 60; break;
+        case 4: P.rosaries += 90; P.spoolFragments++; if (P.spoolFragments >= 2) { P.spoolFragments -= 2; upgrade_silk_spool(1); } break;
+        case 5: P.rosaries += 120; g_craftmetal++; break;
+        case 6: P.rosaries += 120; P.toolAmmo = 10; break;
+        case 7: g_bellhomeMask |= (1u << 0) | (1u << 1); break; /* Unlock Hornet's Bellhome + Desk */
+        case 8: P.rosaries += 100; break;
+        case 9: P.rosaries += 180; break;
+        case 10: P.nailDamage += 6; g_needleTier++; P.rosaries += 150; break;
+        case 11: P.rosaries += 250; P.maskShards++; if (P.maskShards >= 4) { P.maskShards -= 4; if (P.maxHp < 10) { P.bonusMaxHp++; P.maxHp++; } P.hp = P.maxHp; } break;
+    }
+    trigger_quest_banner(2, quest_title(qi), (g_lang == LANG_ZH) ? q->rewZh : q->rewEn);
+    return true;
+}
+
+static void quests_check_auto(void) {
+    /* Auto-complete Main Story quests when their flags trigger */
+    if ((g_storyFlags & STORY_CITADEL_ARRIVE) && !(g_questsCompleted & (1u << 0))) quest_complete(0);
+    if ((g_storyFlags & STORY_ENDING_A) && !(g_questsCompleted & (1u << 1))) quest_complete(1);
+}
+
+static void quests_on_enter_room(const char *id) {
+    if (!strcmp(id, "belltown_room_spare")) g_bellhomeMask |= (1u << 0) | (1u << 1);
+    if (!strcmp(id, "bonetown") && !(g_questsAccepted & (1u << 0)) && !(g_questsCompleted & (1u << 0))) {
+        quest_accept(0);
+    }
+    quests_check_auto();
+}
+
+static bool wishwall_shows_quest(int board, int qi) {
+    if (qi < 0 || qi >= NUM_QUESTS) return false;
+    if (QUESTS[qi].board == board) return true;
+    /* Allow turning in Bone Bottom Supplies directly at Bone Bottom Wish Wall! */
+    if (board == 0 && qi == 9 && (g_questsAccepted & (1u << 9)) && !(g_questsCompleted & (1u << 9))) return true;
+    return false;
+}
+
+static int wishwall_first_idx(int board) {
+    for (int i = 0; i < NUM_QUESTS; i++) if (wishwall_shows_quest(board, i)) return i;
+    return 0;
+}
+
+static int wishwall_step_idx(int board, int cur, int dir) {
+    for (int s = 1; s <= NUM_QUESTS; s++) {
+        int cand = (cur + dir * s + NUM_QUESTS) % NUM_QUESTS;
+        if (wishwall_shows_quest(board, cand)) return cand;
+    }
+    return cur;
+}
+
 typedef struct {
     const char *nameZh, *nameEn, *nameEs;
     const char *descZh, *descEn, *descEs;
     const char *icon;
     int cost;
-    int kind; /* 0=Spool, 1=Mask, 2=Needle, 3=Tool0, 4=Tool1, 5=Tool5, 6=AreaMap */
+    int kind; /* 0=Spool, 1=Mask, 2=Needle, 3=Tool0, 4=Tool1, 5=Tool5, 6=AreaMap, 7=Magnetite, 8=MagmaBell, 9=Craftmetal, 10=Gramophone, 11=Spa, 12=Lacquer, 13=SellRelic, 14=TradeBerry */
     int maxStock, bought;
 } ShopItem;
 
 static ShopItem SHOP_ITEMS[] = {
-    { "纺丝碎片", "Spool Shard",   "Frag. Carrete",  "丝线储备上限+1",  "Max Silk +1",       "Seda máx. +1",     "inv_spell_core", 60, 0, 9, 0 },
-    { "面具碎片", "Mask Shard",    "Frag. Máscara",  "生命上限+1",      "Max Health +1",     "Salud máx. +1",    "inv_mask",       80, 1, 5, 0 },
-    { "织针研磨", "Needle Oil",    "Aceite Aguja",   "织针伤害+4",      "Needle Dmg +4",     "Daño aguja +4",    "inv_needle",    100, 2, 3, 0 },
-    { "疾行之靴", "Swift Boots",   "Botas Veloz",    "移速+18%·装备",   "Speed +18%",        "Velocidad +18%",   "tool_dash",      40, 3, 1, 0 },
-    { "漂浮披风", "Drifter Cloak", "Capa Flotante",  "滞空滑翔·装备",   "Air Glide",         "Planeo aéreo",     "tool_cloak",     50, 4, 1, 0 },
-    { "罗盘针",   "Compass Pin",   "Brújula",        "地图实时定位",    "Map Position Pin",  "Posición en mapa", "tool_compass",   30, 5, 1, 0 },
-    { "区域地图", "Area Map",      "Mapa de Zona",   "当前区域地图",    "Current Region Map","Mapa actual",      "tab_map",        40, 6, 1, 0 },
+    { "纺丝碎片",   "Spool Shard",     "Frag. Carrete",   "丝线储备上限+1",        "Max Silk +1",           "Seda máx. +1",      "inv_spell_core", 60,  0, 9, 0 },
+    { "面具碎片",   "Mask Shard",      "Frag. Máscara",   "生命上限+1",            "Max Health +1",         "Salud máx. +1",     "inv_mask",       80,  1, 5, 0 },
+    { "织针打磨",   "Sharpen Needle",  "Afilar Aguja",    "普林尼锻造·伤害+4",     "Pinmaster Forge +4",    "Forja +4 daño",     "inv_needle",    100,  2, 4, 0 },
+    { "疾行之靴",   "Swift Boots",     "Botas Veloz",     "移速+18%·装备",         "Speed +18%",            "Velocidad +18%",    "tool_dash",      40,  3, 1, 0 },
+    { "漂浮披风",   "Drifter Cloak",   "Capa Flotante",   "滞空滑翔·装备",         "Air Glide",             "Planeo aéreo",      "tool_cloak",     50,  4, 1, 0 },
+    { "罗盘针",     "Compass Pin",     "Brújula",         "地图实时定位",          "Map Position Pin",      "Posición en mapa",  "tool_compass",   30,  5, 1, 0 },
+    { "区域地图",   "Area Map",        "Mapa de Zona",    "当前区域地图",          "Current Region Map",    "Mapa actual",       "tab_map",        40,  6, 1, 0 },
+    { "磁铁胸针",   "Magnetite Brooch","Broche Imán",     "大幅扩大念珠吸取范围",  "Wide Rosary Magnet",    "Imán de rosarios",  "inv_rosary",     65,  7, 1, 0 },
+    { "熔岩护铃",   "Magma Bell",      "Campana Magma",   "熔岩/陷阱伤害免疫一次", "Shields Lava/Hazards",  "Protege de lava",   "tool_ring",      90,  8, 1, 0 },
+    { "工艺金属",   "Craftmetal",      "Metal Artesanal", "稀有锻造金属 +25碎片",  "Rare Metal +25 Shards", "Metal raro +25",    "inv_shard",      75,  9, 3, 0 },
+    { "钟居留声机", "Gramophone",      "Gramófono",       "安装至大黄蜂钟居播放音乐","Play OST in Bellhome", "Música en hogar",   "inv_spell_core", 80, 10, 1, 0 },
+    { "钟居温泉桶", "Bellhome Spa",    "Spa de Campana",  "钟居内持续回复灵丝",    "Restores Silk at Home", "Restaura Seda",     "tool_brew",     110, 11, 1, 0 },
+    { "钟居红金漆", "Bellhome Lacquer","Laca Carmesí",    "红金织丝装潢大黄蜂钟居","Decorate Bellhome",     "Decorar hogar",     "inv_backboard",  70, 12, 1, 0 },
+    { "鉴定出售遗物","Appraise Relic", "Tasar Reliquia",  "交付1件遗物换120念珠",  "Sell 1 Relic → +120",   "Vender → +120",     "inv_rosary",      0, 13,99, 0 },
+    { "交付苔莓",   "Trade Mossberry", "Dar Baya Musgo",  "1苔莓换45念珠(满3赠护符)","1 Berry→+45 (3=Charm)","1 Baya→+45",        "tool_brew",       0, 14,99, 0 },
 };
 #define NUM_SHOP_ITEMS ((int)(sizeof(SHOP_ITEMS)/sizeof(SHOP_ITEMS[0])))
 
@@ -2512,11 +2792,23 @@ static bool save_bench_load(void) {
                 }
             }
             {
-                char sline[64];
-                unsigned sf = 0, mf = 0;
+                char sline[128];
+                unsigned sf = 0, mf = 0, qa = 0, qc = 0, sc = 0, bh = 0;
+                int chp = 0, rh = 0, rs = 0, cm = 0, po = 0, sk = 0, nt = 0;
+                int s2[8] = {0};
                 while (fgets(sline, sizeof sline, f)) {
                     if (sscanf(sline, "STORY %u", &sf) == 1) { g_storyFlags = (u32)sf; }
                     else if (sscanf(sline, "MAPS %u", &mf) == 1) { g_mapsOwnedMask = (u32)mf; }
+                    else if (sscanf(sline, "QUESTS %u %u %d %u", &qa, &qc, &chp, &sc) == 4) {
+                        g_questsAccepted = (u32)qa; g_questsCompleted = (u32)qc;
+                        g_courierHp = chp; g_specialCharms = (u32)sc;
+                    } else if (sscanf(sline, "ITEMS %d %d %d %d %d %d %u", &rh, &rs, &cm, &po, &sk, &nt, &bh) == 7) {
+                        g_relicsHeld = rh; g_relicsSold = rs; g_craftmetal = cm;
+                        g_paleOil = po; g_simpleKeys = sk; g_needleTier = nt; g_bellhomeMask = (u32)bh;
+                    } else if (sscanf(sline, "SHOP2 %d %d %d %d %d %d %d %d",
+                                      &s2[0], &s2[1], &s2[2], &s2[3], &s2[4], &s2[5], &s2[6], &s2[7]) == 8) {
+                        for (int si = 0; si < 8 && (7 + si) < NUM_SHOP_ITEMS; si++) SHOP_ITEMS[7 + si].bought = s2[si];
+                    }
                 }
             }
         }
@@ -2558,6 +2850,11 @@ static void save_bench_store(const char *room, float bx, float by) {
         }
         fprintf(f, "STORY %u\n", (unsigned)g_storyFlags);
         fprintf(f, "MAPS %u\n", (unsigned)g_mapsOwnedMask);
+        fprintf(f, "QUESTS %u %u %d %u\n", (unsigned)g_questsAccepted, (unsigned)g_questsCompleted, g_courierHp, (unsigned)g_specialCharms);
+        fprintf(f, "ITEMS %d %d %d %d %d %d %u\n", g_relicsHeld, g_relicsSold, g_craftmetal, g_paleOil, g_simpleKeys, g_needleTier, (unsigned)g_bellhomeMask);
+        fprintf(f, "SHOP2 %d %d %d %d %d %d %d %d\n",
+                SHOP_ITEMS[7].bought, SHOP_ITEMS[8].bought, SHOP_ITEMS[9].bought, SHOP_ITEMS[10].bought,
+                SHOP_ITEMS[11].bought, SHOP_ITEMS[12].bought, SHOP_ITEMS[13].bought, SHOP_ITEMS[14].bought);
         fclose(f);
         g_hasSave = true;
         g_saveIconT = 2.0f;
@@ -2596,20 +2893,72 @@ static bool shop_buy(int idx) {
 #endif
         return true;
     }
+    /* Special barter items: Relic Appraisal (13) & Mossberry Trade (14) */
+    if (it->kind == 13) {
+        if (g_relicsHeld <= 0) {
+            snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                     (g_lang == LANG_ZH) ? "你身上没有待鉴定的遗物" : "No Relics to appraise");
+            g_shopMsgT = 1.8f;
+            return false;
+        }
+        g_relicsHeld--;
+        g_relicsSold++;
+        it->bought++;
+        P.rosaries += 120;
+        g_currencyT = 3.0f;
+        ss_audio_sfx("pickup");
+        snprintf(g_shopMsg, sizeof g_shopMsg,
+                 (g_lang == LANG_ZH) ? "斯克朗奇鉴定了古遗物！+120 念珠 (累计 %d)" : "Relic appraised! +120 Rosaries (%d sold)",
+                 g_relicsSold);
+        g_shopMsgT = 2.6f;
+        return true;
+    }
+    if (it->kind == 14) {
+        if (g_mossBerries <= 0) {
+            snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                     (g_lang == LANG_ZH) ? "你身上没有苔莓可交付" : "No Mossberries to trade");
+            g_shopMsgT = 1.8f;
+            return false;
+        }
+        g_mossBerries--;
+        it->bought++;
+        P.rosaries += 45;
+        g_currencyT = 3.0f;
+        ss_audio_sfx("pickup");
+        if (it->bought >= 3 && !(g_specialCharms & (1u << 0))) {
+            g_specialCharms |= (1u << 0);
+            snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                     (g_lang == LANG_ZH) ? "获赠德鲁伊之眼！(受击回丝) +45念珠" : "Received Druid's Eye! (+Silk on hit)");
+            trigger_quest_banner(2, (g_lang == LANG_ZH) ? "德鲁伊之眼" : "Druid's Eye",
+                                 (g_lang == LANG_ZH) ? "受击时恢复灵丝" : "Gain Silk when hit");
+        } else {
+            snprintf(g_shopMsg, sizeof g_shopMsg,
+                     (g_lang == LANG_ZH) ? "交付苔莓！+45 念珠 (已交付 %d/3)" : "Mossberry traded! +45 Rosaries (%d/3)",
+                     it->bought);
+        }
+        g_shopMsgT = 2.6f;
+        return true;
+    }
+    int realCost = it->cost;
+    if (it->kind == 2) {
+        /* Authentic Plinney Needle Sharpening: 1st sharpen is FREE, or Pale Oil waives cost! */
+        if (g_needleTier == 0 || g_paleOil > 0) realCost = 0;
+        else realCost = 100 + g_needleTier * 80;
+    }
     if (it->bought >= it->maxStock) {
         snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
                  (g_lang == LANG_ZH) ? "已售罄！" : (g_lang == LANG_ES ? "¡Agotado!" : "Sold out!"));
         g_shopMsgT = 1.6f;
         return false;
     }
-    if (P.rosaries < it->cost) {
+    if (P.rosaries < realCost) {
         snprintf(g_shopMsg, sizeof g_shopMsg,
                  (g_lang == LANG_ZH) ? "念珠不足 (需要 %d)" : (g_lang == LANG_ES ? "Faltan rosarios (%d)" : "Need %d Rosaries"),
-                 it->cost);
+                 realCost);
         g_shopMsgT = 1.6f;
         return false;
     }
-    P.rosaries -= it->cost;
+    P.rosaries -= realCost;
     it->bought++;
     g_currencyT = 3.0f;
     ss_audio_sfx("pickup");
@@ -2623,10 +2972,15 @@ static bool shop_buy(int idx) {
                  (g_lang == LANG_ZH) ? "生命上限提升 → %d" : (g_lang == LANG_ES ? "Salud máx. → %d" : "Max Health → %d"), P.maxHp);
         g_shopMsgT = 2.4f;
     } else if (it->kind == 2) {
-        P.nailDamage += 4;
-        snprintf(g_shopMsg, sizeof g_shopMsg,
-                 (g_lang == LANG_ZH) ? "织针强化！伤害 → %d" : (g_lang == LANG_ES ? "Aguja mejorada → %d" : "Needle upgraded → %d"), P.nailDamage);
-        g_shopMsgT = 2.4f;
+        bool usedOil = (g_needleTier > 0 && g_paleOil > 0);
+        if (usedOil) g_paleOil--;
+        g_needleTier++;
+        P.nailDamage += usedOil ? 6 : 4;
+        static const char *TIER_ZH[5] = { "旧织针", "磨利织针", "璀璨织针", "蜂钢织针", "苍白织针" };
+        const char *tn = TIER_ZH[g_needleTier < 5 ? g_needleTier : 4];
+        if (g_lang == LANG_ZH) snprintf(g_shopMsg, sizeof g_shopMsg, "%s 锻成！伤害 → %d", tn, P.nailDamage);
+        else snprintf(g_shopMsg, sizeof g_shopMsg, "Needle Forged (Tier %d)! DMG → %d", g_needleTier, P.nailDamage);
+        g_shopMsgT = 2.6f;
     } else if (it->kind == 3) {
         TOOLS[0].equipped = true;
         snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
@@ -2642,6 +2996,37 @@ static bool shop_buy(int idx) {
         snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
                  (g_lang == LANG_ZH) ? "已装备：罗盘针" : (g_lang == LANG_ES ? "Equipado: Brújula" : "Equipped: Compass Pin"));
         g_shopMsgT = 2.4f;
+    } else if (it->kind == 7) {
+        g_specialCharms |= (1u << 1);
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                 (g_lang == LANG_ZH) ? "已获得：磁铁胸针 (自动吸取远处念珠)" : "Acquired: Magnetite Brooch");
+        g_shopMsgT = 2.4f;
+    } else if (it->kind == 8) {
+        g_specialCharms |= (1u << 2);
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                 (g_lang == LANG_ZH) ? "已获得：熔岩护铃 (抵御熔岩/陷阱伤害)" : "Acquired: Magma Bell");
+        g_shopMsgT = 2.4f;
+    } else if (it->kind == 9) {
+        g_craftmetal++;
+        P.shards += 25;
+        snprintf(g_shopMsg, sizeof g_shopMsg,
+                 (g_lang == LANG_ZH) ? "购得工艺金属 (%d) +25 碎片" : "Craftmetal (%d) +25 Shards", g_craftmetal);
+        g_shopMsgT = 2.4f;
+    } else if (it->kind == 10) {
+        g_bellhomeMask |= (1u << 0) | (1u << 1) | (1u << 2);
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                 (g_lang == LANG_ZH) ? "留声机已送至大黄蜂钟居！" : "Gramophone delivered to Bellhome!");
+        g_shopMsgT = 2.6f;
+    } else if (it->kind == 11) {
+        g_bellhomeMask |= (1u << 0) | (1u << 1) | (1u << 3);
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                 (g_lang == LANG_ZH) ? "温泉浴桶已送至大黄蜂钟居！" : "Bellhome Spa installed!");
+        g_shopMsgT = 2.6f;
+    } else if (it->kind == 12) {
+        g_bellhomeMask |= (1u << 0) | (1u << 1) | (1u << 4);
+        snprintf(g_shopMsg, sizeof g_shopMsg, "%s",
+                 (g_lang == LANG_ZH) ? "大黄蜂钟居已粉刷红金织丝漆！" : "Bellhome Lacquer applied!");
+        g_shopMsgT = 2.6f;
     }
 #ifdef __HOST__
     HMET.shopPurchases++;
@@ -2653,11 +3038,13 @@ static bool shop_item_visible(int idx) {
     if (idx < 0 || idx >= NUM_SHOP_ITEMS) return false;
     u8 cat = (g_activeNpcIdx >= 0 && g_activeNpcIdx < NUM_NPCS) ? NPCS[g_activeNpcIdx].shopCat : 1;
     int k = SHOP_ITEMS[idx].kind;
-    if (cat == 2) return (k == 5 || k == 6);                           /* Shakra: Compass + Area Map */
-    if (cat == 4) return (k == 2);                                     /* Pinmaster: Needle Oil */
-    if (cat == 3) return (k == 0 || k == 2 || k == 3 || k == 4);       /* Forge Daughter */
-    if (cat == 5) return (k == 0 || k == 1 || k == 5 || k == 6);       /* Moss Druid / Bay Shopkeeper */
-    return (k == 0 || k == 1 || k == 3 || k == 4 || k == 6);           /* General: Pebb / Belltown Shop */
+    if (cat == 2) return (k == 5 || k == 6);                                   /* Shakra: Compass + Area Map */
+    if (cat == 3) return (k == 0 || k == 8 || k == 9 || k == 3 || k == 4);     /* Forge Daughter: Magma Bell, Craftmetal, Tools */
+    if (cat == 4) return (k == 2);                                             /* Plinney: Tiered Needle Sharpening */
+    if (cat == 5) return (k == 14 || k == 0 || k == 1);                        /* Moss Druid: Trade Mossberry + Shards */
+    if (cat == 6) return (k == 10 || k == 11 || k == 12 || k == 0 || k == 1);  /* Frey (Belltown): Bellhome Furniture + Shards */
+    if (cat == 7) return (k == 13);                                            /* Scrounge (Relic Seeker): Appraise & Sell Relics */
+    return (k == 0 || k == 1 || k == 7 || k == 9 || k == 3);                   /* Pebb / Bay Shop: General + Magnetite Brooch + Craftmetal */
 }
 
 static int shop_first_visible(void) {
@@ -2790,6 +3177,7 @@ static void start_act_card(int actNum, const char *destRoom) {
     g_actSfx2Played = false;
     strncpy(g_nextRoomAfterSeq, destRoom, sizeof(g_nextRoomAfterSeq) - 1);
     ss_audio_stop_bgm();
+    ss_audio_stop_atmos();
     ss_audio_sfx("act_card1");
 }
 
@@ -2917,9 +3305,10 @@ static void update_drops(float dt) {
                     HMET.pickupsCollected++;
 #endif
                 }
-            } else if (dist < 4.5f && d->life < maxLife - 0.35f) {
-                d->vx += (dx / dist) * 35.0f * dt;
-                d->vy += (dy / dist) * 35.0f * dt;
+            } else if (dist < ((g_specialCharms & (1u << 1)) ? 10.5f : 4.5f) && d->life < maxLife - 0.35f) {
+                float pull = (g_specialCharms & (1u << 1)) ? 52.0f : 35.0f;
+                d->vx += (dx / dist) * pull * dt;
+                d->vy += (dy / dist) * pull * dt;
             }
         }
     }
@@ -3752,6 +4141,17 @@ static void update_enemies(float dt) {
             fabsf(P.x - e->x) < cr && fabsf((P.y + 0.8f) - e->y) < cr) {
             int cd = (e->contactDmg > 0) ? e->contactDmg : 1;
             P.hp -= cd;
+            if (g_specialCharms & (1u << 0)) {
+                P.silk += 1; if (P.silk > P.silkMax) P.silk = P.silkMax; /* Druid's Eye */
+            }
+            if (g_courierHp > 0) {
+                g_courierHp--;
+                if (g_courierHp <= 0) {
+                    g_questsAccepted &= ~(1u << 9);
+                    trigger_quest_banner(3, (g_lang == LANG_ZH) ? "易碎包裹已损毁！" : "Parcel Destroyed!",
+                                         (g_lang == LANG_ZH) ? "可返回钟心镇祈愿墙重新接取" : "Re-accept at Bellhart Wish Wall");
+                }
+            }
             P.bindT = 0;
             P.invulnT = 1.0f;
             P.bindT = 0.0f; // Taking damage interrupts Bind healing!
@@ -4571,8 +4971,20 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         if (P.x + 0.25f > hz->x0 && P.x - 0.25f < hz->x1 && P.y + 0.7f > hz->y0 && P.y < hz->y1 - 0.1f) {
             inHazard = true;
             if (P.invulnT <= 0.0f && !P.dying) {
-                P.hp -= 1;
-                ss_audio_sfx("hurt");
+                bool magmaWard = (hz->kind != 0) && ((g_specialCharms & (1u << 2)) != 0);
+                if (!magmaWard) P.hp -= 1;
+                if (g_specialCharms & (1u << 0)) {
+                    P.silk += 1; if (P.silk > P.silkMax) P.silk = P.silkMax;
+                }
+                if (!magmaWard && g_courierHp > 0) {
+                    g_courierHp--;
+                    if (g_courierHp <= 0) {
+                        g_questsAccepted &= ~(1u << 9);
+                        trigger_quest_banner(3, (g_lang == LANG_ZH) ? "易碎包裹已损毁！" : "Parcel Destroyed!",
+                                             (g_lang == LANG_ZH) ? "可返回钟心镇祈愿墙重新接取" : "Re-accept at Bellhart Wish Wall");
+                    }
+                }
+                ss_audio_sfx(magmaWard ? "hit" : "hurt");
                 burst_parts(P.x, P.y + 0.6f, 12, 6.0f, 0.35f, 2.5f, 8.0f, hz->kind ? 255 : 230, hz->kind ? 120 : 230, hz->kind ? 40 : 240);
                 if (P.hp <= 0) {
                     P.hp = 0; P.dying = true; P.deathT = 0.85f;
@@ -5363,17 +5775,74 @@ static void draw_top(void) {
         if (sx < -24 || sx > TOP_W + 24 || sy < -32 || sy > TOP_H + 32) continue;
         draw_glow(sx, sy, 0.52f, 0.34f, 255, 253, 245, (u8)(62 + 24 * sinf(g_uiClock * 4.0f + i)));
     }
-    // Draw UP-to-Enter prompt for interactable background doorways ("door*")
-    if (!g_arenaLocked && !D.open && !g_shopOpen) {
+    // Draw UP-to-Enter prompt for interactable background doorways ("door*") with real interior labels
+    if (!g_arenaLocked && !D.open && !g_shopOpen && !g_wishWallOpen && !g_bellhomeDeskOpen) {
         for (int i = 0; i < R.ngates; i++) {
             Gate *g = &R.gates[i];
             if (!g->target[0] || strncmp(g->name, "door", 4) != 0) continue;
             if (P.x >= g->x0 - 1.2f && P.x <= g->x1 + 1.2f && P.y >= g->y0 - 1.0f && P.y <= g->y1 + 1.5f) {
+                char tgt[48], ent[40];
+                resolve_gate_full(R.id, g->name, g->target, g->entry, tgt, sizeof tgt, ent, sizeof ent);
                 float dxp = ((g->x0 + g->x1) * 0.5f - cx) * PPU + TOP_W / 2.0f;
                 float dyp = (cy - (g->y1 + 0.8f)) * PPU + TOP_H / 2.0f;
                 const char *dh = (g_lang == LANG_ZH) ? "↑ 进入" : (g_lang == LANG_ES ? "↑ Entrar" : "↑ Enter");
+                if (!strcmp(tgt, "belltown_room_spare"))      dh = (g_lang == LANG_ZH) ? "↑ 进入：大黄蜂钟居" : "↑ Enter: Bellhome";
+                else if (!strcmp(tgt, "belltown_room_pinsmith")) dh = (g_lang == LANG_ZH) ? "↑ 进入：针匠工坊" : "↑ Enter: Pinsmith";
+                else if (!strcmp(tgt, "belltown_room_relic")) dh = (g_lang == LANG_ZH) ? "↑ 进入：遗物小屋" : "↑ Enter: Relic Seeker";
+                else if (!strcmp(tgt, "belltown_basement"))   dh = (g_lang == LANG_ZH) ? "↑ 进入：钟心地下室" : "↑ Enter: Basement";
+                else if (!strcmp(tgt, "bay_shop"))            dh = (g_lang == LANG_ZH) ? "↑ 进入：海湾商店" : "↑ Enter: Bay Shop";
+                else if (!strcmp(tgt, "bay_house"))           dh = (g_lang == LANG_ZH) ? "↑ 进入：盐沫小屋" : "↑ Enter: Bay House";
+                else if (!strcmp(tgt, "room_forge"))          dh = (g_lang == LANG_ZH) ? "↑ 进入：熔炉工坊" : "↑ Enter: Deep Forge";
                 zh_draw_centered(dh, dxp, dyp, 0.48f, C2D_Color32(255, 248, 225, 255));
                 break;
+            }
+        }
+    }
+    // Draw Authentic Wish Walls (bonetown / belltown / song_enclave)
+    for (int wb = 0; wb < NUM_WISH_BOARDS; wb++) {
+        if (strcmp(WISH_BOARDS[wb].room, R.id) != 0) continue;
+        float wx = (WISH_BOARDS[wb].x - cx) * PPU + TOP_W / 2.0f;
+        float wy = (cy - WISH_BOARDS[wb].y - 1.6f) * PPU + TOP_H / 2.0f;
+        if (wx > -40.0f && wx < TOP_W + 40.0f) {
+            bool hasReady = false;
+            for (int qi = 0; qi < NUM_QUESTS; qi++) {
+                if (wishwall_shows_quest(wb, qi) && quest_can_turn_in(qi)) { hasReady = true; break; }
+            }
+            float pulse = 0.55f + 0.20f * sinf(g_uiClock * 4.5f);
+            draw_glow(wx, wy, 0.55f, 0.42f * pulse, hasReady ? 255 : 230, hasReady ? 225 : 195, hasReady ? 120 : 145, hasReady ? 175 : 115);
+            ui_draw_sc_z("map_pin", wx, wy - 6.0f, 0.65f, 0.61f);
+            if (!D.open && !g_shopOpen && !g_wishWallOpen && !g_bellhomeDeskOpen && fabsf(P.x - WISH_BOARDS[wb].x) < 2.8f && fabsf(P.y - WISH_BOARDS[wb].y) < 3.0f) {
+                const char *wh = hasReady
+                    ? ((g_lang == LANG_ZH) ? "↑ 祈愿墙 (可交付!)" : "↑ Wish Wall (Ready!)")
+                    : ((g_lang == LANG_ZH) ? "↑ 查看祈愿墙" : "↑ Inspect Wish Wall");
+                zh_draw_centered(wh, wx, wy - 22.0f, 0.46f, hasReady ? C2D_Color32(255, 240, 150, 255) : C2D_Color32(255, 248, 225, 255));
+            }
+        }
+    }
+    // Draw Hornet's Bellhome (belltown_room_spare) interactive furniture & lacquer decor
+    if (!strcmp(R.id, "belltown_room_spare")) {
+        if (g_bellhomeMask & (1u << 4)) {
+            /* Crimson-Gold Bellhome Lacquer accents */
+            float lx = (24.0f - cx) * PPU + TOP_W / 2.0f;
+            float ly = (cy - 10.5f) * PPU + TOP_H / 2.0f;
+            draw_glow(lx, ly, 0.50f, 1.45f, 220, 75, 85, 68);
+        }
+        /* Bed (x=18.5), Spa (x=22.0), Materium Desk (x=24.6), Gramophone (x=28.2) */
+        struct { float x; bool active; const char *icon; const char *zh, *en; } BH[4] = {
+            { 18.5f, true,                         "inv_mask",       "↑ 钟居床铺 · 休息存档", "↑ Bellhome Bed · Rest" },
+            { 22.0f, (g_bellhomeMask & (1u<<3))!=0,"tool_brew",      "温泉浴桶 (回复灵丝中)", "Bellhome Spa (Silk+)" },
+            { 24.6f, true,                         "inv_backboard",  "↑ 陈列桌 · 遗物与收藏", "↑ Materium & Relic Desk" },
+            { 28.2f, (g_bellhomeMask & (1u<<2))!=0,"inv_spell_core", "↑ 留声机 · 切换乐曲",   "↑ Gramophone · Play OST" },
+        };
+        for (int bi = 0; bi < 4; bi++) {
+            if (!BH[bi].active) continue;
+            float bx = (BH[bi].x - cx) * PPU + TOP_W / 2.0f;
+            float by = (cy - 6.0f - 1.2f) * PPU + TOP_H / 2.0f;
+            if (bx < -32.0f || bx > TOP_W + 32.0f) continue;
+            draw_glow(bx, by, 0.54f, 0.36f, bi == 1 ? 150 : 255, bi == 1 ? 235 : 220, bi == 1 ? 255 : 160, 105);
+            ui_draw_sc_z(BH[bi].icon, bx, by, 0.54f, 0.61f);
+            if (!D.open && !g_shopOpen && !g_wishWallOpen && !g_bellhomeDeskOpen && fabsf(P.x - BH[bi].x) < 2.0f) {
+                zh_draw_centered((g_lang == LANG_ZH) ? BH[bi].zh : BH[bi].en, bx, by - 22.0f, 0.44f, C2D_Color32(255, 246, 212, 255));
             }
         }
     }
@@ -5665,7 +6134,7 @@ static void draw_top(void) {
     } /* end HUD visibility guard */
 
     // Official Area Entry Title Card (fades in smoothly when entering a new region!)
-    if (g_areaBannerT > 0.0f && g_areaTitle[0] && g_wakeT <= 0.0f && !g_menuOpen && !g_shopOpen && !D.open) {
+    if (g_areaBannerT > 0.0f && g_areaTitle[0] && g_wakeT <= 0.0f && !g_menuOpen && !g_shopOpen && !g_wishWallOpen && !g_bellhomeDeskOpen && g_questBannerT <= 0.0f && !D.open) {
         float a = 1.0f;
         if (g_areaBannerT > 2.9f) a = (3.4f - g_areaBannerT) / 0.5f;
         else if (g_areaBannerT < 0.7f) a = g_areaBannerT / 0.7f;
@@ -5690,24 +6159,63 @@ static void draw_top(void) {
         ui_draw_sc("inv_divider", TOP_W - 102.0f + hdx, TOP_H - 22.0f, 0.90f);
     }
 
-    // SELECT overlay: Authentic 4-tab Silksong Menu (Inventory / Crests / Map / Journal)
+    // Courier Fragile Parcel Integrity HUD badge (top-right when carrying supplies!)
+    if (g_courierHp > 0 && !g_menuOpen && !g_shopOpen && !g_wishWallOpen && !g_bellhomeDeskOpen) {
+        C2D_DrawRectSolid(TOP_W - 96.0f, 6.0f, 0.72f, 88.0f, 18.0f, C2D_Color32(24, 14, 18, 205));
+        C2D_DrawRectSolid(TOP_W - 96.0f, 6.0f, 0.725f, 88.0f, 1.0f, C2D_Color32(240, 198, 128, 210));
+        char cStr[32];
+        snprintf(cStr, sizeof cStr, (g_lang == LANG_ZH) ? "易碎包裹 %d/3" : "Parcel %d/3", g_courierHp);
+        zh_draw_centered(cStr, TOP_W - 52.0f, 9.0f, 0.34f, g_courierHp == 1 ? C2D_Color32(255, 110, 110, 255) : C2D_Color32(255, 232, 165, 255));
+    }
+
+    // Animated "New Wish / Wish Granted" Ornate HUD Banner (authentic Silksong quest notification!)
+    if (g_questBannerT > 0.0f && g_questBannerTitle[0]) {
+        float t = g_questBannerT;
+        float a = (t > 3.15f) ? ((3.6f - t) / 0.45f) : (t < 0.55f ? (t / 0.55f) : 1.0f);
+        if (a < 0.0f) a = 0.0f;
+        if (a > 1.0f) a = 1.0f;
+        u8 al = (u8)(a * 248.0f);
+        float yOff = (t > 3.15f) ? (-(1.0f - a) * 26.0f) : 0.0f;
+        float by = 28.0f + yOff;
+        bool isDone = (g_questBannerKind == 2);
+        bool isWarn = (g_questBannerKind == 3);
+        u32 bgC = isDone ? C2D_Color32(26, 20, 12, (u8)(a * 224.0f))
+                : isWarn ? C2D_Color32(34, 10, 14, (u8)(a * 224.0f))
+                         : C2D_Color32(14, 12, 22, (u8)(a * 224.0f));
+        u32 rimC = isDone ? C2D_Color32(255, 222, 128, al)
+                 : isWarn ? C2D_Color32(255, 120, 120, al)
+                          : C2D_Color32(226, 212, 186, al);
+        C2D_DrawRectSolid(TOP_W * 0.5f - 122.0f, by, 0.87f, 244.0f, 44.0f, bgC);
+        C2D_DrawRectSolid(TOP_W * 0.5f - 122.0f, by, 0.875f, 244.0f, 1.5f, rimC);
+        C2D_DrawRectSolid(TOP_W * 0.5f - 122.0f, by + 42.5f, 0.875f, 244.0f, 1.5f, rimC);
+        ui_draw_sc_z("inv_divider", TOP_W * 0.5f, by + 1.0f, 1.15f, 0.88f);
+        ui_draw_sc_z(isDone ? "tool_ring" : "inv_rosary", TOP_W * 0.5f - 104.0f, by + 22.0f, 0.64f, 0.88f);
+        const char *hdr = isDone ? ((g_lang == LANG_ZH) ? "✦ 祈 愿 达 成 ✦" : "✦ WISH GRANTED ✦")
+                        : isWarn ? ((g_lang == LANG_ZH) ? "✕ 祈 愿 变 动 ✕" : "✕ WISH UPDATE ✕")
+                                 : ((g_lang == LANG_ZH) ? "✦ 新 祈 愿 ✦" : "✦ NEW WISH ✦");
+        zh_draw_centered(hdr, TOP_W * 0.5f, by + 3.0f, 0.34f, rimC);
+        zh_draw_centered(g_questBannerTitle, TOP_W * 0.5f, by + 15.0f, 0.48f, C2D_Color32(255, 250, 238, al));
+        if (g_questBannerSub[0]) zh_draw_centered(g_questBannerSub, TOP_W * 0.5f, by + 30.0f, 0.32f, C2D_Color32(226, 214, 192, al));
+    }
+
+    // SELECT overlay: Authentic 5-tab Silksong Menu (Inventory / Crests / Wishes / Map / Journal)
     if (g_menuOpen) {
         C2D_DrawRectSolid(0, 0, 0.80f, TOP_W, TOP_H, C2D_Color32(6, 4, 9, 232));
         ui_draw_sc("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.48f);
 
-        // Shared Top Tab Bar (L / R switch between 4 tabs)
-        static const char *TAB_ICON[4] = { "tab_inv", "tab_crest", "tab_map", "inv_spell_core" };
-        static const char *TAB_ZH[4]   = { "物品", "纹章", "地图", "图鉴" };
-        static const char *TAB_EN[4]   = { "Inventory", "Crests", "Map", "Journal" };
-        static const char *TAB_ES[4]   = { "Inventario", "Emblemas", "Mapa", "Diario" };
-        zh_draw("◀ L", 86.0f, 8.0f, 0.38f, C2D_Color32(195, 185, 188, 210));
-        zh_draw("R ▶", TOP_W - 108.0f, 8.0f, 0.38f, C2D_Color32(195, 185, 188, 210));
-        for (int t = 0; t < 4; t++) {
-            float tx = TOP_W / 2.0f + (t - 1.5f) * 42.0f;
+        // Shared Top Tab Bar (L / R switch between 5 tabs)
+        static const char *TAB_ICON[5] = { "tab_inv", "tab_crest", "tool_ring", "tab_map", "inv_spell_core" };
+        static const char *TAB_ZH[5]   = { "物品", "纹章", "祈愿", "地图", "图鉴" };
+        static const char *TAB_EN[5]   = { "Inventory", "Crests", "Wishes", "Map", "Journal" };
+        static const char *TAB_ES[5]   = { "Inventario", "Emblemas", "Deseos", "Mapa", "Diario" };
+        zh_draw("◀ L", 64.0f, 8.0f, 0.38f, C2D_Color32(195, 185, 188, 210));
+        zh_draw("R ▶", TOP_W - 86.0f, 8.0f, 0.38f, C2D_Color32(195, 185, 188, 210));
+        for (int t = 0; t < 5; t++) {
+            float tx = TOP_W / 2.0f + (t - 2.0f) * 38.0f;
             bool act = (t == g_menuTab);
-            float baseSc = (t == 3) ? (act ? 0.42f : 0.28f) : (act ? 0.68f : 0.44f);
+            float baseSc = (t == 4) ? (act ? 0.40f : 0.26f) : (t == 2 ? (act ? 0.62f : 0.42f) : (act ? 0.64f : 0.42f));
             ui_draw_sc_z(TAB_ICON[t], tx, 14.0f, baseSc, 0.85f);
-            if (act) C2D_DrawRectSolid(tx - 15.0f, 26.0f, 0.86f, 30.0f, 1.5f, C2D_Color32(255, 244, 218, 240));
+            if (act) C2D_DrawRectSolid(tx - 14.0f, 26.0f, 0.86f, 28.0f, 1.5f, C2D_Color32(255, 244, 218, 240));
         }
         const char *tabName = (g_lang == LANG_ZH) ? TAB_ZH[g_menuTab] : (g_lang == LANG_ES ? TAB_ES[g_menuTab] : TAB_EN[g_menuTab]);
         zh_draw_centered(tabName, TOP_W / 2.0f, 28.0f, 0.36f, C2D_Color32(248, 236, 214, 235));
@@ -5736,16 +6244,20 @@ static void draw_top(void) {
             zh_draw(sBuf, 48.0f, 93.0f, 0.38f, C2D_Color32(236, 240, 255, 240));
 
             ui_draw_sc_z("inv_rosary", 28.0f, 121.0f, 0.48f, 0.85f);
-            char cBuf[48]; snprintf(cBuf, sizeof cBuf, "%d", P.rosaries);
+            char cBuf[64]; snprintf(cBuf, sizeof cBuf, "%d", P.rosaries);
             zh_draw(cBuf, 46.0f, 114.0f, 0.42f, C2D_Color32(255, 224, 178, 250));
             ui_draw_sc_z("inv_shard", 114.0f, 121.0f, 0.48f, 0.85f);
             snprintf(cBuf, sizeof cBuf, "%d", P.shards);
             zh_draw(cBuf, 132.0f, 114.0f, 0.42f, C2D_Color32(220, 226, 238, 240));
 
-            ui_draw_sc_z("inv_divider", 102.0f, 136.0f, 0.85f, 0.84f);
-            ui_draw_sc_z("tool_cloak", 28.0f, 151.0f, 0.44f, 0.85f);
+            snprintf(cBuf, sizeof cBuf, (g_lang == LANG_ZH) ? "遗物:%d  工艺金:%d  秘油:%d" : "Rel:%d Metal:%d Oil:%d",
+                     g_relicsHeld, g_craftmetal, g_paleOil);
+            zh_draw(cBuf, 18.0f, 129.0f, 0.30f, C2D_Color32(232, 212, 168, 235));
+
+            ui_draw_sc_z("inv_divider", 102.0f, 141.0f, 0.85f, 0.84f);
+            ui_draw_sc_z("tool_cloak", 28.0f, 152.0f, 0.40f, 0.85f);
             zh_draw((g_lang == LANG_ZH) ? "已习得能力" : (g_lang == LANG_ES ? "Habilidades" : "Core Abilities"),
-                    44.0f, 144.0f, 0.38f, C2D_Color32(248, 228, 198, 245));
+                    44.0f, 146.0f, 0.36f, C2D_Color32(248, 228, 198, 245));
 
             struct { bool has; const char *zh, *en; } AB[9] = {
                 { P.hasDash,        "冲刺", "Dash" },
@@ -5862,7 +6374,55 @@ static void draw_top(void) {
             zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · ◀/▶ 纹章 · ↑/↓ 工具 · A 装卸 · B 关闭" : "L/R Tab · ◀/▶ Crest · ↑/↓ Tool · A Toggle · B Close",
                              TOP_W / 2.0f, 224.0f, 0.32f, C2D_Color32(180, 174, 182, 205));
         } else if (g_menuTab == 2) {
-            /* ---------- TAB 2: PHARLOOM WORLD MAP ---------- */
+            /* ---------- TAB 2: WISHES & QUESTS (Authentic Quests.txt tracker!) ---------- */
+            int startIdx = (g_questTabSel >= 6) ? (g_questTabSel - 5) : 0;
+            if (startIdx + 6 > NUM_QUESTS) startIdx = NUM_QUESTS - 6;
+            if (startIdx < 0) startIdx = 0;
+            int doneCnt = 0, actCnt = 0;
+            for (int qi = 0; qi < NUM_QUESTS; qi++) {
+                if (g_questsCompleted & (1u << qi)) doneCnt++;
+                else if (g_questsAccepted & (1u << qi)) actCnt++;
+            }
+            for (int row = 0; row < 6 && (startIdx + row) < NUM_QUESTS; row++) {
+                int qi = startIdx + row;
+                float ry = 44.0f + row * 21.0f;
+                bool sel = (qi == g_questTabSel);
+                bool done = (g_questsCompleted & (1u << qi)) != 0;
+                bool acc  = (g_questsAccepted & (1u << qi)) != 0;
+                bool rdy  = quest_can_turn_in(qi);
+                if (sel) {
+                    C2D_DrawRectSolid(16.0f, ry - 1.0f, 0.82f, TOP_W - 32.0f, 19.0f, C2D_Color32(84, 30, 42, 185));
+                    C2D_DrawRectSolid(16.0f, ry - 1.0f, 0.825f, TOP_W - 32.0f, 1.0f, C2D_Color32(255, 236, 185, 220));
+                    ui_draw_sc_z("inv_cursor", 24.0f, ry + 8.5f, 0.44f, 0.86f);
+                }
+                const char *tag = done ? ((g_lang == LANG_ZH) ? "[已达成]" : "[DONE]")
+                                : rdy  ? ((g_lang == LANG_ZH) ? "[可交付]" : "[READY]")
+                                : acc  ? ((g_lang == LANG_ZH) ? "[进行中]" : "[ACTIVE]")
+                                       : ((g_lang == LANG_ZH) ? "[未承接]" : "[OPEN]");
+                u32 tcol = done ? C2D_Color32(150, 225, 160, 235)
+                         : rdy  ? C2D_Color32(255, 232, 128, 255)
+                         : acc  ? C2D_Color32(246, 238, 225, 245)
+                                : C2D_Color32(138, 132, 148, 190);
+                zh_draw(tag, 34.0f, ry + 2.0f, 0.34f, tcol);
+                zh_draw(quest_title(qi), 88.0f, ry + 2.0f, 0.38f, sel ? C2D_Color32(255, 252, 242, 255) : tcol);
+                int cur = quest_progress(qi), goal = QUESTS[qi].goal;
+                if (cur > goal) cur = goal;
+                char pbuf[32];
+                if (done) snprintf(pbuf, sizeof pbuf, "✓");
+                else if (QUESTS[qi].kind == 8 && acc) snprintf(pbuf, sizeof pbuf, "♥%d/3", g_courierHp);
+                else snprintf(pbuf, sizeof pbuf, "%d/%d", cur, goal);
+                zh_draw(pbuf, TOP_W - 58.0f, ry + 2.0f, 0.35f, rdy ? C2D_Color32(255, 235, 135, 255) : C2D_Color32(210, 205, 215, 220));
+            }
+            ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 173.0f, 1.80f, 0.84f);
+            zh_draw_wrapped(quest_desc(g_questTabSel), 20.0f, 177.0f, TOP_W - 40.0f, 0.34f, 12.0f, C2D_Color32(236, 226, 205, 240));
+            char qft[128];
+            snprintf(qft, sizeof qft, (g_lang == LANG_ZH) ? "奖励: %s  |  进行中:%d 已达成:%d/%d" : "Reward: %s | Active:%d Done:%d/%d",
+                     (g_lang == LANG_ZH) ? QUESTS[g_questTabSel].rewZh : QUESTS[g_questTabSel].rewEn, actCnt, doneCnt, NUM_QUESTS);
+            zh_draw_centered(qft, TOP_W / 2.0f, 208.0f, 0.33f, C2D_Color32(255, 224, 152, 240));
+            zh_draw_centered((g_lang == LANG_ZH) ? "L/R 切换 · ↑/↓ 浏览祈愿 · 前往城镇祈愿墙承接/交付 · B 关闭" : "L/R Tab · ↑/↓ Browse · Visit Town Wish Walls · B Close",
+                             TOP_W / 2.0f, 224.0f, 0.31f, C2D_Color32(180, 174, 182, 205));
+        } else if (g_menuTab == 3) {
+            /* ---------- TAB 3: PHARLOOM WORLD MAP ---------- */
             typedef struct { int aid; float x, y; const char *zh, *en; u8 r, g, b; } MapReg;
             static const MapReg REGS[14] = {
                 {  0,  76.0f, 166.0f, "苔穴",     "Moss Grotto",    82, 142,  68 },
@@ -6018,6 +6578,83 @@ static void draw_top(void) {
         zh_draw_centered((g_lang == LANG_ZH) ? "↑/↓ 选择 · A 传送 · B 关闭" : (g_lang == LANG_ES ? "↑/↓ · A Viajar · B Cerrar" : "↑/↓ · A Travel · B Close"),
                          TOP_W / 2.0f, TOP_H - 22.0f, 0.36f, C2D_Color32(210, 200, 190, 225));
     }
+    // Authentic Town Wish Wall Overlay (bonetown / belltown / song_enclave)
+    if (g_wishWallOpen) {
+        C2D_DrawRectSolid(0, 0, 0.84f, TOP_W, TOP_H, C2D_Color32(10, 8, 12, 240));
+        ui_draw_sc("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.48f);
+        extra_draw("shop_header", TOP_W / 2.0f, 14.0f, 0.92f, 0.85f);
+        const char *btitle = (g_lang == LANG_ZH) ? WISH_BOARDS[g_wishWallBoard].nameZh : WISH_BOARDS[g_wishWallBoard].nameEn;
+        zh_draw_centered(btitle, TOP_W / 2.0f, 9.0f, 0.54f, C2D_Color32(255, 240, 196, 255));
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 32.0f, 1.80f, 0.86f);
+        int row = 0;
+        for (int qi = 0; qi < NUM_QUESTS; qi++) {
+            if (!wishwall_shows_quest(g_wishWallBoard, qi)) continue;
+            float ry = 40.0f + row * 24.0f;
+            row++;
+            bool sel = (qi == g_wishWallSel);
+            bool done = (g_questsCompleted & (1u << qi)) != 0;
+            bool acc  = (g_questsAccepted & (1u << qi)) != 0;
+            bool rdy  = quest_can_turn_in(qi);
+            if (sel) {
+                C2D_DrawRectSolid(18.0f, ry - 1.0f, 0.85f, TOP_W - 36.0f, 21.0f, C2D_Color32(94, 34, 44, 200));
+                C2D_DrawRectSolid(18.0f, ry - 1.0f, 0.855f, TOP_W - 36.0f, 1.0f, C2D_Color32(255, 236, 182, 235));
+                extra_draw("shop_cursor", 26.0f, ry + 9.5f, 0.72f, 0.87f);
+            }
+            const char *st = done ? ((g_lang == LANG_ZH) ? "已达成" : "DONE")
+                           : rdy  ? ((g_lang == LANG_ZH) ? "可交付!" : "TURN IN!")
+                           : acc  ? ((g_lang == LANG_ZH) ? "进行中" : "ACTIVE")
+                                  : ((g_lang == LANG_ZH) ? "新祈愿" : "NEW");
+            u32 scol = done ? C2D_Color32(142, 224, 152, 235)
+                     : rdy  ? C2D_Color32(255, 232, 118, 255)
+                     : acc  ? C2D_Color32(215, 212, 228, 235)
+                            : C2D_Color32(255, 210, 155, 250);
+            zh_draw(st, 38.0f, ry + 3.0f, 0.36f, scol);
+            zh_draw(quest_title(qi), 94.0f, ry + 2.0f, 0.42f, sel ? C2D_Color32(255, 252, 240, 255) : C2D_Color32(220, 215, 222, 235));
+            int cur = quest_progress(qi), goal = QUESTS[qi].goal;
+            if (cur > goal) cur = goal;
+            char pr[32];
+            if (done) snprintf(pr, sizeof pr, "✓");
+            else snprintf(pr, sizeof pr, "%d/%d", cur, goal);
+            zh_draw(pr, TOP_W - 60.0f, ry + 3.0f, 0.38f, scol);
+        }
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 168.0f, 1.80f, 0.86f);
+        zh_draw_wrapped(quest_desc(g_wishWallSel), 24.0f, 173.0f, TOP_W - 48.0f, 0.36f, 12.5f, C2D_Color32(242, 234, 214, 245));
+        char rw[96];
+        snprintf(rw, sizeof rw, (g_lang == LANG_ZH) ? "报酬：%s" : "Reward: %s",
+                 (g_lang == LANG_ZH) ? QUESTS[g_wishWallSel].rewZh : QUESTS[g_wishWallSel].rewEn);
+        zh_draw_centered(rw, TOP_W / 2.0f, 206.0f, 0.36f, C2D_Color32(255, 228, 152, 250));
+        zh_draw_centered((g_lang == LANG_ZH) ? "↑/↓ 选择 · A 承接/交付祈愿 · B 离开" : "↑/↓ Select · A Accept/Turn In · B Leave",
+                         TOP_W / 2.0f, 223.0f, 0.34f, C2D_Color32(205, 198, 210, 225));
+    }
+    // Hornet's Bellhome Materium & Relic Display Desk Overlay
+    if (g_bellhomeDeskOpen) {
+        C2D_DrawRectSolid(26.0f, 22.0f, 0.86f, TOP_W - 52.0f, TOP_H - 44.0f, C2D_Color32(12, 9, 16, 242));
+        C2D_DrawRectSolid(26.0f, 22.0f, 0.865f, TOP_W - 52.0f, 2.0f, C2D_Color32(236, 204, 148, 235));
+        C2D_DrawRectSolid(26.0f, TOP_H - 24.0f, 0.865f, TOP_W - 52.0f, 2.0f, C2D_Color32(236, 204, 148, 235));
+        zh_draw_centered((g_lang == LANG_ZH) ? "大黄蜂钟居 · 遗物与收藏陈列桌" : "Hornet's Bellhome · Materium & Relics",
+                         TOP_W / 2.0f, 30.0f, 0.48f, C2D_Color32(255, 242, 204, 255));
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 52.0f, 1.50f, 0.87f);
+        char bL[128];
+        snprintf(bL, sizeof bL, (g_lang == LANG_ZH) ? "古老遗物：持有 %d 件 · 已在钟心镇鉴定 %d 件" : "Relics: %d Held · %d Appraised", g_relicsHeld, g_relicsSold);
+        zh_draw(bL, 44.0f, 62.0f, 0.39f, C2D_Color32(246, 232, 198, 245));
+        snprintf(bL, sizeof bL, (g_lang == LANG_ZH) ? "锻造材料：工艺金属 %d · 苍白之油 %d · 简单钥匙 %d" : "Materials: Craftmetal %d · Pale Oil %d · Keys %d",
+                 g_craftmetal, g_paleOil, g_simpleKeys);
+        zh_draw(bL, 44.0f, 82.0f, 0.39f, C2D_Color32(226, 232, 244, 240));
+        snprintf(bL, sizeof bL, (g_lang == LANG_ZH) ? "特殊护符：%s  %s  %s" : "Charms: %s  %s  %s",
+                 (g_specialCharms & 1) ? ((g_lang == LANG_ZH) ? "[德鲁伊之眼]" : "[Druid's Eye]") : "[---]",
+                 (g_specialCharms & 2) ? ((g_lang == LANG_ZH) ? "[磁铁胸针]" : "[Magnetite]") : "[---]",
+                 (g_specialCharms & 4) ? ((g_lang == LANG_ZH) ? "[熔岩护铃]" : "[Magma Bell]") : "[---]");
+        zh_draw(bL, 44.0f, 102.0f, 0.37f, C2D_Color32(255, 224, 168, 245));
+        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 126.0f, 1.50f, 0.87f);
+        snprintf(bL, sizeof bL, (g_lang == LANG_ZH) ? "钟居陈设：床铺[✓]  陈列桌[✓]  留声机[%s]  温泉[%s]  红金漆[%s]"
+                                                    : "Decor: Bed[✓] Desk[✓] Gramo[%s] Spa[%s] Lacquer[%s]",
+                 (g_bellhomeMask & 4) ? "✓" : "未购", (g_bellhomeMask & 8) ? "✓" : "未购", (g_bellhomeMask & 16) ? "✓" : "未购");
+        zh_draw(bL, 44.0f, 138.0f, 0.36f, C2D_Color32(236, 220, 200, 240));
+        zh_draw_centered((g_lang == LANG_ZH) ? "提示：可在钟心镇弗雷商店购置留声机、温泉桶与红金漆" : "Tip: Buy Gramophone, Spa & Lacquer from Frey in Bellhart",
+                         TOP_W / 2.0f, 164.0f, 0.34f, C2D_Color32(198, 192, 208, 225));
+        zh_draw_centered((g_lang == LANG_ZH) ? "按 A 或 B 关闭" : "Press A or B to Close",
+                         TOP_W / 2.0f, 194.0f, 0.38f, C2D_Color32(255, 244, 212, 245));
+    }
     // Authentic Silksong Merchant Shop Overlay (Merchant portrait + 7-item localized list!)
     if (g_shopOpen) {
         C2D_DrawRectSolid(0, 0, 0.82f, TOP_W, TOP_H, C2D_Color32(6, 5, 10, 238));
@@ -6083,10 +6720,25 @@ static void draw_top(void) {
                     snprintf(stk, sizeof stk, "%d/%d", it->bought, it->maxStock);
                     zh_draw(stk, TOP_W - 86, y + 4, 0.34f, C2D_Color32(182, 176, 188, 210));
                 }
-                char cstr[16]; snprintf(cstr, sizeof cstr, "%d", it->cost);
-                ui_draw_sc_z("inv_rosary", TOP_W - 52, y + 10.5f, 0.56f, 0.85f);
-                zh_draw(cstr, TOP_W - 42, y + 3, 0.40f,
-                        P.rosaries >= it->cost ? C2D_Color32(255, 240, 210, 255) : C2D_Color32(225, 95, 95, 235));
+                char cstr[24];
+                if (it->kind == 13) {
+                    snprintf(cstr, sizeof cstr, "+120 (%d)", g_relicsHeld);
+                    zh_draw(cstr, TOP_W - 72, y + 3, 0.38f, g_relicsHeld > 0 ? C2D_Color32(165, 245, 175, 255) : C2D_Color32(150, 145, 155, 200));
+                } else if (it->kind == 14) {
+                    snprintf(cstr, sizeof cstr, "+45 (%d)", g_mossBerries);
+                    zh_draw(cstr, TOP_W - 68, y + 3, 0.38f, g_mossBerries > 0 ? C2D_Color32(165, 245, 175, 255) : C2D_Color32(150, 145, 155, 200));
+                } else {
+                    int dispCost = it->cost;
+                    if (it->kind == 2) dispCost = (g_needleTier == 0 || g_paleOil > 0) ? 0 : (100 + g_needleTier * 80);
+                    if (dispCost == 0) {
+                        zh_draw((g_lang == LANG_ZH) ? "免费!" : "FREE!", TOP_W - 54, y + 3, 0.40f, C2D_Color32(155, 245, 165, 255));
+                    } else {
+                        snprintf(cstr, sizeof cstr, "%d", dispCost);
+                        ui_draw_sc_z("inv_rosary", TOP_W - 52, y + 10.5f, 0.56f, 0.85f);
+                        zh_draw(cstr, TOP_W - 42, y + 3, 0.40f,
+                                P.rosaries >= dispCost ? C2D_Color32(255, 240, 210, 255) : C2D_Color32(225, 95, 95, 235));
+                    }
+                }
             }
         }
         ui_draw_sc("inv_divider", TOP_W / 2.0f, TOP_H - 30, 1.80f);
@@ -6634,10 +7286,10 @@ static void unlock_pickup_kind(const char *kind) {
             snprintf(g_shopMsg, sizeof g_shopMsg, "获得面具碎片 (%d/4)", P.maskShards);
         }
     } else if (!strcmp(kind, "needle_upgrade")) {
-        if (P.nailDamage < 21) P.nailDamage += 4;
-        snprintf(g_shopMsg, sizeof g_shopMsg, "苍白之油锻造！织针伤害 → %d", P.nailDamage);
-        g_upgPopKind = 4; g_upgPopT = 3.0f;
-        snprintf(g_upgPopTitle, sizeof g_upgPopTitle, "苍白之油锻造！伤害 → %d", P.nailDamage);
+        g_paleOil++;
+        show_col_msg("inv_needle", (g_lang == LANG_ZH) ? "苍白之油" : (g_lang == LANG_ES ? "Aceite pálido" : "Pale Oil"),
+                     (g_lang == LANG_ZH) ? "交予针匠普林尼免费锻造" : "Bring to Plinney");
+        return;
     } else if (!strcmp(kind, "moss_berry")) {
         g_mossBerries++;
         P.rosaries += 15;
@@ -6649,11 +7301,15 @@ static void unlock_pickup_kind(const char *kind) {
         show_col_msg("memory_locket", (g_lang == LANG_ZH) ? "记忆挂坠" : (g_lang == LANG_ES ? "Medallón de memoria" : "Memory Locket"), "+25");
         return;
     } else if (!strcmp(kind, "craftmetal")) {
+        g_craftmetal++;
         P.shards += 25;
-        show_col_msg("craftmetal", (g_lang == LANG_ZH) ? "工艺金属" : (g_lang == LANG_ES ? "Metal artesanal" : "Craftmetal"), "+25");
+        char sub[32]; snprintf(sub, sizeof sub, "#%d · +25", g_craftmetal);
+        show_col_msg("craftmetal", (g_lang == LANG_ZH) ? "工艺金属" : (g_lang == LANG_ES ? "Metal artesanal" : "Craftmetal"), sub);
         return;
     } else if (!strcmp(kind, "simple_key")) {
-        show_col_msg("simple_key", (g_lang == LANG_ZH) ? "简单钥匙" : (g_lang == LANG_ES ? "Llave simple" : "Simple Key"), "");
+        g_simpleKeys++;
+        char sub[32]; snprintf(sub, sizeof sub, "x%d", g_simpleKeys);
+        show_col_msg("simple_key", (g_lang == LANG_ZH) ? "简单钥匙" : (g_lang == LANG_ES ? "Llave simple" : "Simple Key"), sub);
         return;
     } else if (!strcmp(kind, "rosary_bundle")) {
         P.rosaries += 40;
@@ -6664,8 +7320,9 @@ static void unlock_pickup_kind(const char *kind) {
         show_col_msg("shard_bundle", (g_lang == LANG_ZH) ? "兽骨碎片包" : (g_lang == LANG_ES ? "Fragmentos de hueso" : "Shard Bundle"), "+30");
         return;
     } else if (!strcmp(kind, "relic")) {
-        P.rosaries += 60;
-        show_col_msg("relic", (g_lang == LANG_ZH) ? "遗物" : (g_lang == LANG_ES ? "Reliquia" : "Relic"), "+60");
+        g_relicsHeld++;
+        char sub[40]; snprintf(sub, sizeof sub, (g_lang == LANG_ZH) ? "持有 %d · 钟心镇可鉴定" : "Held %d · Appraise in Bellhart", g_relicsHeld);
+        show_col_msg("relic", (g_lang == LANG_ZH) ? "古老遗物" : (g_lang == LANG_ES ? "Reliquia antigua" : "Ancient Relic"), sub);
         return;
     } else {
         g_upgPopKind = !strncmp(kind, "skill_", 6) ? 3 : 4;
@@ -6844,6 +7501,21 @@ int main(void) {
         }
         const char *omEnv = getenv("SS_OPEN_MENU");
         if (omEnv && atoi(omEnv) == 1) g_menuOpen = true;
+        const char *mtEnv = getenv("SS_OPEN_MENU_TAB");
+        if (mtEnv && *mtEnv) { g_menuOpen = true; g_menuTab = atoi(mtEnv) % 5; }
+        const char *wwEnv = getenv("SS_OPEN_WISHWALL");
+        if (wwEnv && *wwEnv) {
+            g_wishWallBoard = atoi(wwEnv) % NUM_WISH_BOARDS;
+            g_wishWallSel = wishwall_first_idx(g_wishWallBoard);
+            g_wishWallOpen = true;
+        }
+        const char *bdEnv = getenv("SS_OPEN_BELLHOME_DESK");
+        if (bdEnv && atoi(bdEnv) == 1) { g_bellhomeMask |= 31u; g_relicsHeld = 2; g_relicsSold = 1; g_craftmetal = 2; g_paleOil = 1; g_specialCharms = 7u; g_bellhomeDeskOpen = true; }
+        const char *qbEnv = getenv("SS_TEST_QUEST_BANNER");
+        if (qbEnv && *qbEnv) {
+            int k = atoi(qbEnv);
+            trigger_quest_banner(k == 2 ? 2 : 1, quest_title(2), k == 2 ? QUESTS[2].rewZh : ((g_lang == LANG_ZH) ? "已承接祈愿 · 查看背包[祈愿]页" : "Wish Promised"));
+        }
         const char *odEnv = getenv("SS_OPEN_DIALOGUE");
         if (odEnv && atoi(odEnv) == 1) {
             for (int i = 0; i < NUM_NPCS; i++) {
@@ -7108,9 +7780,9 @@ int main(void) {
             } else {
             if (down & KEY_START) {
                 g_pauseOpen = true; g_pausePage = 0; g_pauseSel = 0; g_optSel = 0; g_rebindWait = false;
-                g_menuOpen = false; g_shopOpen = false; g_bellwayOpen = false; D.open = false;
+                g_menuOpen = false; g_shopOpen = false; g_bellwayOpen = false; g_wishWallOpen = false; g_bellhomeDeskOpen = false; D.open = false;
             }
-            if ((down & KEY_ZL) && !key_is_bound(KEY_ZL) && !g_pauseOpen) { g_mode = GM_CHAPTERS; g_menuOpen = false; g_shopOpen = false; D.open = false; }
+            if ((down & KEY_ZL) && !key_is_bound(KEY_ZL) && !g_pauseOpen) { g_mode = GM_CHAPTERS; g_menuOpen = false; g_shopOpen = false; g_wishWallOpen = false; g_bellhomeDeskOpen = false; D.open = false; }
 
     if (g_fadeT > 0) { g_fadeT -= dt; if (g_fadeT < 0) g_fadeT = 0; }
             if (g_shakeT > 0) { g_shakeT -= dt; if (g_shakeT < 0) g_shakeT = 0; }
@@ -7125,9 +7797,41 @@ int main(void) {
             if (g_upgPopT > 0) { g_upgPopT -= dt; if (g_upgPopT < 0) g_upgPopT = 0; }
             if (g_colMsgT > 0) { g_colMsgT -= dt; if (g_colMsgT < 0) g_colMsgT = 0; }
             if (g_actCardT > 0) { g_actCardT -= dt; if (g_actCardT < 0) g_actCardT = 0; }
+            if (g_questBannerT > 0) { g_questBannerT -= dt; if (g_questBannerT < 0) g_questBannerT = 0; }
             if (g_bugCryCd > 0) { g_bugCryCd -= dt; if (g_bugCryCd < 0) g_bugCryCd = 0; }
+            /* Bellhome Spa gentle Silk regeneration inside belltown_room_spare */
+            if (!strcmp(R.id, "belltown_room_spare") && (g_bellhomeMask & (1u << 3)) && fabsf(P.x - 22.0f) < 2.8f) {
+                g_spaTickT += dt;
+                if (g_spaTickT >= 0.85f) {
+                    g_spaTickT = 0.0f;
+                    if (P.silk < P.silkMax) P.silk++;
+                    burst_parts(22.0f, 6.8f, 4, 1.8f, 0.65f, 2.2f, -3.5f, 190, 235, 255);
+                }
+            }
             update_npcs(dt);
-            if (g_bellwayOpen) {
+            if (g_bellhomeDeskOpen) {
+                if (down & (KEY_A | KEY_B)) g_bellhomeDeskOpen = false;
+            } else if (g_wishWallOpen) {
+                if (down & KEY_DUP)   { g_wishWallSel = wishwall_step_idx(g_wishWallBoard, g_wishWallSel, -1); ss_audio_sfx("hit"); }
+                if (down & KEY_DDOWN) { g_wishWallSel = wishwall_step_idx(g_wishWallBoard, g_wishWallSel, 1);  ss_audio_sfx("hit"); }
+                if (down & KEY_A) {
+                    int qi = g_wishWallSel;
+                    if (g_questsCompleted & (1u << qi)) {
+                        snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "该祈愿已经达成！" : "Wish already granted!");
+                        g_shopMsgT = 1.6f;
+                    } else if (quest_can_turn_in(qi)) {
+                        quest_complete(qi);
+                    } else if (!(g_questsAccepted & (1u << qi))) {
+                        quest_accept(qi);
+                    } else {
+                        snprintf(g_shopMsg, sizeof g_shopMsg, "%s (%d/%d)",
+                                 (g_lang == LANG_ZH) ? "祈愿尚未满足条件" : "Wish goal not yet met",
+                                 quest_progress(qi), QUESTS[qi].goal);
+                        g_shopMsgT = 1.8f;
+                    }
+                }
+                if (down & KEY_B) g_wishWallOpen = false;
+            } else if (g_bellwayOpen) {
                 if (down & KEY_DUP) {
                     for (int k = 1; k <= NUM_BELLWAYS; k++) {
                         int cand = (g_bellwaySel + NUM_BELLWAYS - k) % NUM_BELLWAYS;
@@ -7187,8 +7891,8 @@ int main(void) {
             } else {
                 if (down & KEY_SELECT) g_menuOpen = !g_menuOpen;
                 if (g_menuOpen) {
-                    if (down & KEY_L) { g_menuTab = (g_menuTab + 3) % 4; ss_audio_sfx("hit"); }
-                    if (down & KEY_R) { g_menuTab = (g_menuTab + 1) % 4; ss_audio_sfx("hit"); }
+                    if (down & KEY_L) { g_menuTab = (g_menuTab + 4) % 5; ss_audio_sfx("hit"); }
+                    if (down & KEY_R) { g_menuTab = (g_menuTab + 1) % 5; ss_audio_sfx("hit"); }
                     if (g_menuTab == 0) {
                         if (down & KEY_DUP)   g_invSel = (g_invSel + 8) % 9;
                         if (down & KEY_DDOWN) g_invSel = (g_invSel + 1) % 9;
@@ -7217,6 +7921,9 @@ int main(void) {
                             else { snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "尚未获得该工具" : "Tool not owned"); g_shopMsgT = 1.4f; }
                         }
                     } else if (g_menuTab == 2) {
+                        if (down & KEY_DUP)   { g_questTabSel = (g_questTabSel + NUM_QUESTS - 1) % NUM_QUESTS; ss_audio_sfx("hit"); }
+                        if (down & KEY_DDOWN) { g_questTabSel = (g_questTabSel + 1) % NUM_QUESTS; ss_audio_sfx("hit"); }
+                    } else if (g_menuTab == 3) {
                         float ps = 95.0f * dt;
                         if (held & KEY_DLEFT)  g_mapPanX += ps;
                         if (held & KEY_DRIGHT) g_mapPanX -= ps;
@@ -7393,21 +8100,62 @@ int main(void) {
                                         }
                                         g_shopMsgT = 2.4f;
                                     } else {
-                                        if (g_mossBerries > 0) {
-                                            int n = g_mossBerries;
-                                            g_mossBerries = 0;
-                                            P.rosaries += n * 35;
-                                            if (n >= 3) upgrade_silk_spool(1);
-                                            ss_audio_sfx("bind");
-                                            snprintf(g_shopMsg, sizeof g_shopMsg, "交付 %d 苔莓！+%d 念珠", n, n * 35);
-                                        } else {
-                                            snprintf(g_shopMsg, sizeof g_shopMsg, "许愿进度 · 苔莓:%d 跳蚤:%d", g_mossBerries, g_fleasRescued);
-                                        }
-                                        g_shopMsgT = 2.8f;
+                                        /* Open authentic Wish Wall UI instead of stub */
+                                        int wb = (!strcmp(R.id, "belltown")) ? 1 : ((!strcmp(R.id, "song_enclave")) ? 2 : 0);
+                                        g_wishWallBoard = wb;
+                                        g_wishWallSel = wishwall_first_idx(wb);
+                                        g_wishWallOpen = true;
+                                        ss_audio_sfx("hit");
                                     }
                                     acted = true;
                                     break;
                                 }
+                            }
+                        }
+                        /* Direct interaction with the 3 authentic PC Wish Boards (bonetown / belltown / song_enclave) */
+                        if (!acted) {
+                            for (int wb = 0; wb < NUM_WISH_BOARDS; wb++) {
+                                if (!strcmp(WISH_BOARDS[wb].room, R.id) &&
+                                    fabsf(P.x - WISH_BOARDS[wb].x) < 2.8f && fabsf(P.y - WISH_BOARDS[wb].y) < 3.0f) {
+                                    g_wishWallBoard = wb;
+                                    g_wishWallSel = wishwall_first_idx(wb);
+                                    g_wishWallOpen = true;
+                                    ss_audio_sfx("hit");
+                                    acted = true;
+                                    break;
+                                }
+                            }
+                        }
+                        /* Hornet's Bellhome (belltown_room_spare) interactive Bed, Materium Desk, & Gramophone */
+                        if (!acted && !strcmp(R.id, "belltown_room_spare")) {
+                            if (fabsf(P.x - 18.5f) < 2.2f) {
+                                P.hp = P.maxHp; P.silk = P.silkMax;
+                                save_bench_store("belltown_room_spare", 18.5f, 6.0f);
+                                ss_audio_sfx("bind");
+                                burst_parts(18.5f, 7.0f, 18, 4.5f, 0.55f, 2.8f, -2.0f, 255, 245, 205);
+                                snprintf(g_shopMsg, sizeof g_shopMsg, "%s", (g_lang == LANG_ZH) ? "在大黄蜂钟居安歇 · 生命与灵丝已回满" : "Rested in Hornet's Bellhome · Saved");
+                                g_shopMsgT = 2.6f;
+                                acted = true;
+                            } else if (fabsf(P.x - 24.6f) < 2.0f) {
+                                g_bellhomeDeskOpen = true;
+                                ss_audio_sfx("hit");
+                                acted = true;
+                            } else if ((g_bellhomeMask & (1u << 2)) && fabsf(P.x - 28.2f) < 2.0f) {
+                                static const char *const G_PATH[6] = {
+                                    "romfs:/audio/bgm_bell.ogg", "romfs:/audio/bgm_town.ogg", "romfs:/audio/bgm_moss.ogg",
+                                    "romfs:/audio/bgm_bone.ogg", "romfs:/audio/bgm_song.ogg", "romfs:/audio/bgm_bay.ogg"
+                                };
+                                static const char *const G_NAME[6] = {
+                                    "钟心镇 (Bellhart)", "骸底镇 (Bone Bottom)", "苔藓洞窟 (Moss Grotto)",
+                                    "髓骨洞窟 (The Marrow)", "至伟圣堡 (The Citadel)", "纺络海湾 (Pharloom Bay)"
+                                };
+                                g_gramoTrack = (g_gramoTrack + 1) % 6;
+                                ss_audio_bgm(G_PATH[g_gramoTrack], true, 0.60f);
+                                ss_audio_sfx("needolin");
+                                burst_parts(28.2f, 7.6f, 12, 3.5f, 0.65f, 2.4f, -3.5f, 255, 225, 145);
+                                snprintf(g_shopMsg, sizeof g_shopMsg, (g_lang == LANG_ZH) ? "留声机播放：%s" : "Gramophone: %s", G_NAME[g_gramoTrack]);
+                                g_shopMsgT = 2.6f;
+                                acted = true;
                             }
                         }
                         if (!acted && !g_arenaLocked) {
