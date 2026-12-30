@@ -483,6 +483,7 @@ static bool  g_wakePending = false;
 #define STORY_LACE_INTRO     (1u << 6)
 #define STORY_ACT3_INTRO     (1u << 7)
 #define STORY_ENDING_A       (1u << 8)
+#define STORY_MET_SHAKRA     (1u << 9)
 
 static u32   g_storyFlags = 0;
 static float g_weakT = 0.0f;      /* >0: Hornet staggered/weak but playable */
@@ -2205,25 +2206,28 @@ typedef struct {
     bool isShop;
     float patrolR;
     u8 shopCat; /* 0=none, 1=General, 2=Shakra(Maps), 3=Forge, 4=Pinmaster, 5=Druid/Bay */
+    u8 spriteId; /* 0..15 matching npc_%d_* in npc_sprites.spr */
+    u32 reqStory;    /* all bits must be set in g_storyFlags */
+    u32 forbidStory; /* none of these bits may be set in g_storyFlags */
 } NpcDef;
 
 static const NpcDef NPCS[] = {
-    { "bonetown",                277.1f,  6.0f, "佩布 (骨底商店)", "Pebb (Shop)",        "Pebb (Tienda)",     "Bonebottom", "BB_FIXER_ACT3_MEET",           true,  0.0f, 1 },
-    { "bonetown",                286.4f,  6.0f, "修补匠 (菲克瑟)", "Fixer Pilgrim",      "Reparador",         "Bonebottom", "BB_CARETAKER_BASEMENT_REPEAT", false, 3.0f, 0 },
-    { "bonetown",                246.0f,  6.0f, "朝圣者",          "Pilgrim",            "Peregrino",         "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",    false, 4.5f, 0 },
-    { "mosstown_01",             104.0f,  3.1f, "苔藓德鲁伊",      "Moss Druid (Shop)",  "Druida (Tienda)",   "Bonebottom", "MOSSCREEP_MEET_ALT",           true,  0.0f, 5 },
-    { "belltown",                 55.4f,  6.0f, "钟心镇商店",      "Belltown Shop",      "Tienda Campana",    "Belltown",   "COURIER_SHOP_REPEAT_ACT3",     true,  0.0f, 1 },
-    { "belltown",                 76.7f,  6.0f, "钟心迎宾员",      "Belltown Greeter",   "Anfitrión Campana", "Belltown",   "BELLHERMIT_MEET",              false, 3.5f, 0 },
-    { "dock_01",                  44.0f, 10.0f, "锻造之女",        "Forge Daughter",     "Hija de Forja",     "Bonebottom", "BB_FIXER_ACT3_MEET",           true,  0.0f, 3 },
-    { "song_01",                 119.0f, 36.1f, "圣堡管理员",      "Citadel Admin",      "Admin. Ciudadela",  "City",       "COG_STATUE_ALL_TALK_B",        false, 0.0f, 0 },
-    { "library_01",               47.0f,104.1f, "管理员",          "Librarian",          "Bibliotecario",     "City",       "LIBRARIAN_NO_RELICS_FULL",     false, 3.5f, 0 },
-    { "bay_01",                  174.0f, 33.1f, "船虫",            "Boatbug",            "Bichobarco",        "Bay",        "BOATBUG_RETURN_DECLINE",       false, 0.0f, 0 },
-    { "bay_02",                  143.0f, 64.1f, "海盗首领",        "Pirate Boss",        "Jefe Pirata",       "Bay",        "PIRATE_BOSS_FINAL_OUTRO",      false, 4.0f, 0 },
-    { "bone_01",                  68.4f,  6.0f, "谢尔玛",          "Sherma",             "Sherma",            "Bonebottom", "BB_CARETAKER_BASEMENT_REPEAT", false, 3.0f, 0 },
-    { "bonetown",                295.7f, 23.0f, "沙克拉 (制图师)", "Shakra (Maps)",      "Shakra (Mapas)",    "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",    true,  0.0f, 2 },
-    { "belltown_room_relic",      26.3f,  6.0f, "遗物学者",        "Relic Seeker",       "Buscador Reliquias","Belltown",   "BELLHERMIT_MEET",              false, 2.5f, 0 },
-    { "belltown_room_pinsmith",   25.8f,  6.0f, "普林尼 (钉匠)",   "Plinney (Pinmaster)","Plinney (Agujas)",  "Belltown",   "COURIER_SHOP_REPEAT_ACT3",     true,  0.0f, 4 },
-    { "bay_shop",                 18.4f,  5.0f, "海湾商人",        "Bay Shopkeeper",     "Mercader Bahía",    "Bay",        "BOATBUG_RETURN_DECLINE",       true,  0.0f, 5 },
+    { "bonetown",                277.1f,  6.0f, "佩布 (骨底商店)", "Pebb (Shop)",        "Pebb (Tienda)",     "Bonebottom", "BB_FIXER_ACT3_MEET",           true,  0.0f, 1,  0, 0,                   0 },
+    { "bonetown",                286.4f,  6.0f, "修补匠 (菲克瑟)", "Fixer Pilgrim",      "Reparador",         "Bonebottom", "BB_CARETAKER_BASEMENT_REPEAT", false, 3.0f, 0,  1, STORY_BONETOWN_WEAK, 0 },
+    { "bonetown",                246.0f,  6.0f, "朝圣者",          "Pilgrim",            "Peregrino",         "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",    false, 4.5f, 0,  2, STORY_BONETOWN_WEAK, 0 },
+    { "mosstown_02c",             45.7f,  2.0f, "苔藓德鲁伊",      "Moss Druid (Shop)",  "Druida (Tienda)",   "Bonebottom", "MOSSCREEP_MEET_ALT",           true,  0.0f, 5,  3, 0,                   0 },
+    { "belltown",                 55.4f,  6.0f, "钟心镇商店",      "Belltown Shop",      "Tienda Campana",    "Belltown",   "COURIER_SHOP_REPEAT_ACT3",     true,  0.0f, 1,  4, 0,                   0 },
+    { "belltown",                 76.7f,  6.0f, "钟心迎宾员",      "Belltown Greeter",   "Anfitrión Campana", "Belltown",   "BELLHERMIT_MEET",              false, 3.5f, 0,  5, 0,                   0 },
+    { "room_forge",              114.2f, 31.0f, "锻造之女",        "Forge Daughter",     "Hija de Forja",     "Bonebottom", "BB_FIXER_ACT3_MEET",           true,  0.0f, 3,  6, 0,                   0 },
+    { "hang_13",                  74.2f, 35.0f, "圣堡管理员",      "Citadel Admin",      "Admin. Ciudadela",  "City",       "COG_STATUE_ALL_TALK_B",        false, 0.0f, 0,  7, 0,                   0 },
+    { "library_08",               29.5f,  5.0f, "管理员",          "Librarian",          "Bibliotecario",     "City",       "LIBRARIAN_NO_RELICS_FULL",     false, 3.5f, 0,  8, 0,                   0 },
+    { "bay_01",                  149.7f,  9.0f, "船虫",            "Boatbug",            "Bichobarco",        "Bay",        "BOATBUG_RETURN_DECLINE",       false, 0.0f, 0,  9, 0,                   0 },
+    { "bone_01",                  68.4f,  6.0f, "谢尔玛",          "Sherma",             "Sherma",            "Bonebottom", "BB_CARETAKER_BASEMENT_REPEAT", false, 3.0f, 0, 11, 0,                   0 },
+    { "bone_04",                  56.8f, 12.0f, "沙克拉 (制图师)", "Shakra (Maps)",      "Shakra (Mapas)",    "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",    true,  0.0f, 2, 12, 0,                   STORY_MET_SHAKRA },
+    { "bonetown",                295.7f, 23.0f, "沙克拉 (制图师)", "Shakra (Maps)",      "Shakra (Mapas)",    "Bonebottom", "BB_RESIDENT_GOT_SILKSPEAR",    true,  0.0f, 2, 12, STORY_MET_SHAKRA,    0 },
+    { "belltown_room_relic",      26.3f,  6.0f, "遗物学者",        "Relic Seeker",       "Buscador Reliquias","Belltown",   "BELLHERMIT_MEET",              false, 2.5f, 0, 13, 0,                   0 },
+    { "belltown_room_pinsmith",   25.8f,  6.0f, "普林尼 (钉匠)",   "Plinney (Pinmaster)","Plinney (Agujas)",  "Belltown",   "COURIER_SHOP_REPEAT_ACT3",     true,  0.0f, 4, 14, 0,                   0 },
+    { "bay_shop",                 18.4f,  5.0f, "海湾商人",        "Bay Shopkeeper",     "Mercader Bahía",    "Bay",        "BOATBUG_RETURN_DECLINE",       true,  0.0f, 5, 15, 0,                   0 },
 };
 #define NUM_NPCS ((int)(sizeof(NPCS)/sizeof(NPCS[0])))
 
@@ -2243,6 +2247,14 @@ static void npcs_reset(void) {
         g_npcState[ni].animT = (float)ni * 0.35f;
         g_npcState[ni].facing = (ni & 1) ? -1 : 1;
     }
+}
+
+static bool npc_is_visible(int i) {
+    if (i < 0 || i >= NUM_NPCS) return false;
+    if (strcmp(NPCS[i].room, R.id) != 0) return false;
+    if ((g_storyFlags & NPCS[i].reqStory) != NPCS[i].reqStory) return false;
+    if (NPCS[i].forbidStory && (g_storyFlags & NPCS[i].forbidStory) != 0) return false;
+    return true;
 }
 
 typedef struct {
@@ -2686,7 +2698,7 @@ static const char *npc_voice_for_speaker(const char *speaker, int pageIdx) {
 
 static void update_npcs(float dt) {
     for (int i = 0; i < NUM_NPCS; i++) {
-        if (strcmp(NPCS[i].room, R.id)) continue;
+        if (!npc_is_visible(i)) continue;
         NpcState *st = &g_npcState[i];
         st->animT += dt;
         bool busy = (D.open || g_shopOpen) && (g_activeNpcIdx == i);
@@ -5401,23 +5413,24 @@ static void draw_top(void) {
     }
     // Draw interactive NPCs & Merchants (16 real Silksong NPCs with idle/talk/walk actions & facing!)
     for (int i = 0; i < NUM_NPCS; i++) {
-        if (strcmp(NPCS[i].room, R.id)) continue;
+        if (!npc_is_visible(i)) continue;
         const NpcState *st = &g_npcState[i];
         float nx = (st->x - cx) * PPU + TOP_W / 2.0f;
         float groundY = (cy - NPCS[i].y) * PPU + TOP_H / 2.0f;
         float ny = (cy - NPCS[i].y - 1.0f) * PPU + TOP_H / 2.0f;
         bool talking = (D.open || g_shopOpen) && (g_activeNpcIdx == i);
         bool walking = !talking && fabsf(st->vx) > 0.1f;
+        int sid = (int)NPCS[i].spriteId;
         char nkey[24];
-        if (talking)      snprintf(nkey, sizeof nkey, "npc_%d_t%d", i, ((int)(st->animT * 5.0f)) & 1);
-        else if (walking) snprintf(nkey, sizeof nkey, "npc_%d_w%d", i, ((int)(st->animT * 6.0f)) & 1);
-        else              snprintf(nkey, sizeof nkey, "npc_%d_i%d", i, ((int)(st->animT * 4.0f)) & 3);
+        if (talking)      snprintf(nkey, sizeof nkey, "npc_%d_t%d", sid, ((int)(st->animT * 5.0f)) & 1);
+        else if (walking) snprintf(nkey, sizeof nkey, "npc_%d_w%d", sid, ((int)(st->animT * 6.0f)) & 1);
+        else              snprintf(nkey, sizeof nkey, "npc_%d_i%d", sid, ((int)(st->animT * 4.0f)) & 3);
         int nfi = spr_named(&S_NPCS, nkey);
-        if (nfi < 0) { snprintf(nkey, sizeof nkey, "npc_%d_i0", i); nfi = spr_named(&S_NPCS, nkey); }
+        if (nfi < 0) { snprintf(nkey, sizeof nkey, "npc_%d_i0", sid); nfi = spr_named(&S_NPCS, nkey); }
         if (nfi >= 0) {
             // Sprites are normalized facing right; flipX when facing left
-            spr_draw_z(&S_NPCS, nfi, nx, groundY + 8.0f, 0.48f, st->facing < 0);
-            if (NPCS[i].isShop) ui_draw_sc_z("inv_rosary", nx, groundY - 46.0f, 0.56f, 0.52f);
+            spr_draw_z(&S_NPCS, nfi, nx, groundY + 2.0f, 0.61f, st->facing < 0);
+            if (NPCS[i].isShop) ui_draw_sc_z("inv_rosary", nx, groundY - 48.0f, 0.56f, 0.62f);
         } else if (NPCS[i].isShop) {
             ui_draw_sc("inv_backboard", nx, ny - 2.0f, 0.46f);
             ui_draw_sc("inv_rosary",    nx, ny - 2.0f, 0.92f);
@@ -6021,11 +6034,12 @@ static void draw_top(void) {
         C2D_DrawRectSolid(12.0f, 42.0f, 0.835f, 76.0f, 1.5f, C2D_Color32(185, 165, 142, 155));
         C2D_DrawRectSolid(12.0f, 202.5f, 0.835f, 76.0f, 1.5f, C2D_Color32(185, 165, 142, 155));
         int midx = (g_activeNpcIdx >= 0 && g_activeNpcIdx < NUM_NPCS) ? g_activeNpcIdx : 0;
+        int msid = (int)NPCS[midx].spriteId;
         char pkey[24];
-        if (g_shopMsgT > 0.0f) snprintf(pkey, sizeof pkey, "npc_%d_t%d", midx, ((int)(g_uiClock * 6.0f)) & 1);
-        else                   snprintf(pkey, sizeof pkey, "npc_%d_i%d", midx, ((int)(g_uiClock * 4.0f)) & 3);
+        if (g_shopMsgT > 0.0f) snprintf(pkey, sizeof pkey, "npc_%d_t%d", msid, ((int)(g_uiClock * 6.0f)) & 1);
+        else                   snprintf(pkey, sizeof pkey, "npc_%d_i%d", msid, ((int)(g_uiClock * 4.0f)) & 3);
         int pfi = spr_named(&S_NPCS, pkey);
-        if (pfi < 0) { snprintf(pkey, sizeof pkey, "npc_%d_i0", midx); pfi = spr_named(&S_NPCS, pkey); }
+        if (pfi < 0) { snprintf(pkey, sizeof pkey, "npc_%d_i0", msid); pfi = spr_named(&S_NPCS, pkey); }
         if (pfi >= 0) spr_draw_z(&S_NPCS, pfi, 50.0f, 128.0f, 0.85f, false);
         const char *mname = (g_lang == LANG_ZH) ? NPCS[midx].nameZh : (g_lang == LANG_ES ? NPCS[midx].nameEs : NPCS[midx].nameEn);
         zh_draw_centered(mname, 50.0f, 138.0f, 0.30f, C2D_Color32(246, 232, 206, 240));
@@ -6833,7 +6847,7 @@ int main(void) {
         const char *odEnv = getenv("SS_OPEN_DIALOGUE");
         if (odEnv && atoi(odEnv) == 1) {
             for (int i = 0; i < NUM_NPCS; i++) {
-                if (!strcmp(NPCS[i].room, R.id)) {
+                if (npc_is_visible(i)) {
                     const char *nm = (g_lang == LANG_ZH) ? NPCS[i].nameZh :
                                      (g_lang == LANG_ES ? NPCS[i].nameEs : NPCS[i].nameEn);
                     g_dlgHasShop = NPCS[i].isShop;
@@ -6848,7 +6862,7 @@ int main(void) {
         if (osEnv && atoi(osEnv) == 1) {
             g_shopOpen = true;
             for (int i = 0; i < NUM_NPCS; i++) {
-                if (!strcmp(NPCS[i].room, R.id) && NPCS[i].isShop) {
+                if (npc_is_visible(i) && NPCS[i].isShop) {
                     if (g_activeNpcIdx < 0 || fabsf(P.x - NPCS[i].x) < fabsf(P.x - NPCS[g_activeNpcIdx].x)) {
                         g_activeNpcIdx = i;
                         snprintf(g_shopTitle, sizeof g_shopTitle, "%s", NPCS[i].nameZh);
@@ -7443,12 +7457,13 @@ int main(void) {
                         }
                         if (!acted) {
                             for (int i = 0; i < NUM_NPCS; i++) {
-                                if (!strcmp(NPCS[i].room, R.id) &&
+                                if (npc_is_visible(i) &&
                                     fabsf(P.x - g_npcState[i].x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f) {
                                     const char *nm = (g_lang == LANG_ZH) ? NPCS[i].nameZh :
                                                      (g_lang == LANG_ES ? NPCS[i].nameEs : NPCS[i].nameEn);
                                     g_activeNpcIdx = i;
                                     g_dlgHasShop = NPCS[i].isShop;
+                                    if (NPCS[i].spriteId == 12) g_storyFlags |= STORY_MET_SHAKRA;
                                     snprintf(g_shopTitle, sizeof g_shopTitle, "%s", nm);
                                     dialogue_open(nm, NPCS[i].sheet, NPCS[i].key);
 #ifdef __HOST__
@@ -7462,11 +7477,12 @@ int main(void) {
                     // Direct [X] shortcut to open Merchant Shop when standing next to a shopkeeper
                     if (!D.open && !g_shopOpen && (down & KEY_X)) {
                         for (int i = 0; i < NUM_NPCS; i++) {
-                            if (NPCS[i].isShop && !strcmp(NPCS[i].room, R.id) &&
+                            if (NPCS[i].isShop && npc_is_visible(i) &&
                                 fabsf(P.x - g_npcState[i].x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f) {
                                 const char *nm = (g_lang == LANG_ZH) ? NPCS[i].nameZh :
                                                  (g_lang == LANG_ES ? NPCS[i].nameEs : NPCS[i].nameEn);
                                 g_activeNpcIdx = i;
+                                if (NPCS[i].spriteId == 12) g_storyFlags |= STORY_MET_SHAKRA;
                                 snprintf(g_shopTitle, sizeof g_shopTitle, "%s", nm);
                                 g_shopOpen = true; g_shopSel = shop_first_visible();
                                 break;
