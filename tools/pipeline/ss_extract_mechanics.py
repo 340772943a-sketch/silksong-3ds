@@ -72,7 +72,7 @@ def scan_scene(args):
         if t == "GameObject":
             try:
                 d = o.read_typetree()
-                gos[o.path_id] = (d.get("m_Name", ""), bool(d.get("m_IsActive", 1)))
+                gos[o.path_id] = (d.get("m_Name", ""), bool(d.get("m_IsActive", 1)), int(d.get("m_Layer", 0)))
             except Exception:
                 pass
         elif t == "Transform":
@@ -125,7 +125,7 @@ def scan_scene(args):
         while tid and tid in trs and tid not in seen:
             seen.add(tid)
             g = trs[tid][6]
-            nm, act = gos.get(g, ("", True))
+            nm, act, _ = gos.get(g, ("", True, 0))
             if "Black Thread World" in nm:
                 return False
             if not act and nm != "Normal World":
@@ -149,7 +149,7 @@ def scan_scene(args):
             gid = tt["m_GameObject"]["m_PathID"]
             if not is_valid_active(gid):
                 continue
-            gn = gos.get(gid, ("", True))[0]
+            gn, _, glayer = gos.get(gid, ("", True, 0))
             low = gn.lower()
             wx, wy, sx, sy, rot = get_world(go_to_tr.get(gid, 0))
 
@@ -188,10 +188,10 @@ def scan_scene(args):
             # Hazards (skip triggers/markers/particles)
             if any(k in low for k in HAZ_SKIP):
                 continue
-            is_lava = any(k in low for k in ("lava", "acid", "magma"))
+            is_lava = any(k in low for k in ("lava", "acid", "magma")) or (glayer == 17 and any(k in low for k in ("coal", "ember", "steam_burn")))
             is_spike = any(k in low for k in ("spike", "thorn", "bramble"))
             if is_lava or is_spike:
-                if 0.3 <= bw <= 60.0 and 0.2 <= bh <= 30.0:
+                if 0.3 <= bw <= 320.0 and 0.2 <= bh <= 40.0:
                     # Spawn safety guard: never place a hazard overlapping room spawn point
                     if spx is not None and (x0 - 1.5 <= spx <= x1 + 1.5 and y0 - 1.5 <= spy <= y1 + 1.5):
                         continue
@@ -201,7 +201,7 @@ def scan_scene(args):
             pass
 
     # 2. Mechanisms from active GameObjects
-    for gid, (gn, _) in gos.items():
+    for gid, (gn, _, _) in gos.items():
         if not is_valid_active(gid):
             continue
         low = gn.lower()

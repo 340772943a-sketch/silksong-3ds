@@ -72,6 +72,12 @@ static bool resolve_gate_full(const char *srcRoom, const char *gateName,
         snprintf(outEntry, outEntrySz, "%s", rawEntry ? rawEntry : "");
         return true;
     }
+    /* Safe exit fallback for interior rooms whose exterior PC room was cut/unbaked */
+    if (!strcmp(srcRoom, "bay_island_tavern_interior") && (!strcmp(gateName, "left1") || !strcmp(gateName, "left2"))) {
+        snprintf(outTarget, outTargetSz, "%s", "bay_island");
+        snprintf(outEntry, outEntrySz, "%s", "");
+        return true;
+    }
     return false;
 }
 
@@ -2344,8 +2350,8 @@ static const NpcDef NPCS[] = {
     { "room_huntress",            14.0f,  5.0f, "女猎手",          "Huntress",           "Cazadora",          "Wilds",      "HUNTRESS_QUEST_DECLINE",       false, 0.0f, 0, 12, 0,                   0 },
     { "room_pinstress",           25.1f,  6.0f, "针艺大师",        "Pinstress",          "Maestra Agujas",    "Quests",     "QUEST_PINSTRESS_BATTLE_PRE_DESC_WALL", false, 0.0f, 0, 14, 0,          0 },
     { "room_caravan_interior",    14.1f,  5.0f, "穆什卡 (旅团长)", "Mooshka (Caravan)",  "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 0.0f, 0,  2, 0,                   0 },
-    { "greymoor_08",              42.0f,  6.0f, "穆什卡 (跳蚤旅团)","Mooshka (Caravan)", "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 2.5f, 0,  2, 0,                   0 },
-    { "room_diving_bell",         22.0f,  4.0f, "巴洛 (潜钟技师)", "Ballow (Diving Bell)","Ballow",           "Forge",      "BALLOW_DIVING_BELL_PT2",       false, 0.0f, 0,  6, 0,                   0 },
+    { "greymoor_08",              42.5f,  3.0f, "穆什卡 (跳蚤旅团)","Mooshka (Caravan)", "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 2.5f, 0,  2, 0,                   0 },
+    { "room_diving_bell",         22.5f,  6.0f, "巴洛 (潜钟技师)", "Ballow (Diving Bell)","Ballow",           "Forge",      "BALLOW_DIVING_BELL_PT2",       false, 0.0f, 0,  6, 0,                   0 },
     { "halfway_01",               25.1f, 19.0f, "努努 (猎人图鉴)", "Nuu (Journal)",      "Nuu",               "Caravan",    "TROUPE_MEMBER_SHORT_BREW_FULL",false, 1.5f, 0, 11, 0,                   0 },
     { "bone_east_14b",           246.0f, 19.0f, "蘑菇先生",        "Mr. Mushroom",       "Sr. Champiñón",     "Quests",     "QUEST_MRMUSHROOM_DESC_END",    false, 0.0f, 0,  3, 0,                   0 },
 };
@@ -2554,10 +2560,10 @@ static const TravelNode TUBES[] = {
     { "tube_hub",          49.5f, 38.0f, "TUBE_NAME_HUB",        "终界站",   "Terminus" },
     { "song_enclave_tube", 19.7f,  5.0f, "TUBE_NAME_ENCLAVE",    "始源钟殿", "First Shrine" },
     { "arborium_tube",     19.7f,  5.0f, "TUBE_NAME_ARBORIUM",   "忆廊",     "Memorium" },
-    { "song_01",           28.0f,  6.0f, "TUBE_NAME_SONG",       "圣咏殿",   "Choral Chambers" },
-    { "under_01",          24.0f,  6.0f, "TUBE_NAME_UNDER",      "圣堡工厂", "Underworks" },
-    { "library_01",        24.0f,  6.0f, "TUBE_NAME_CITYBELLWAY","圣堡钟道", "Grand Bellway" },
-    { "hang_01",           24.0f,  6.0f, "TUBE_NAME_HANG",       "高庭",     "High Halls" },
+    { "song_01",           48.0f, 35.0f, "TUBE_NAME_SONG",       "圣咏殿",   "Choral Chambers" },
+    { "under_01",          24.5f,  8.0f, "TUBE_NAME_UNDER",      "圣堡工厂", "Underworks" },
+    { "library_01",        24.5f,  2.0f, "TUBE_NAME_CITYBELLWAY","圣堡钟道", "Grand Bellway" },
+    { "hang_01",           24.5f, 11.0f, "TUBE_NAME_HANG",       "高庭",     "High Halls" },
 };
 #define NUM_TUBES ((int)(sizeof(TUBES)/sizeof(TUBES[0])))
 
@@ -2566,8 +2572,8 @@ static const TravelNode SUBS[] = {
     { "bay_cave_sub",       73.8f, 17.0f, "BAY_LOCATION_DEEPCAVE", "溺亡海渊",   "Drowned Abyss" },
     { "bay_submersible",    26.0f,  6.0f, "BAY_LOCATION_RAFT",     "潜艇舱",     "Submersible" },
     { "bay_fort_sub",       24.0f,  6.0f, "BAY_LOCATION_FORT",     "劫掠者堡垒", "Raider Fort" },
-    { "bay_island",         24.0f,  6.0f, "BAY_LOCATION_PILLARS",  "大石柱群",   "Great Pillars" },
-    { "bay_mansion",        24.0f,  6.0f, "BAY_LOCATION_MANSION",  "盐沫庄园",   "Saltwater Mansion" },
+    { "bay_island",        354.0f,  9.0f, "BAY_LOCATION_PILLARS",  "大石柱群",   "Great Pillars" },
+    { "bay_mansion",       347.5f,  7.0f, "BAY_LOCATION_MANSION",  "盐沫庄园",   "Saltwater Mansion" },
 };
 #define NUM_SUBS ((int)(sizeof(SUBS)/sizeof(SUBS[0])))
 
@@ -5401,6 +5407,10 @@ static void enemy_norm_key(const char *raw, char *out, size_t outSz) {
     }
     while (wi > 0 && out[wi - 1] == '_') wi--;
     out[wi] = 0;
+    /* Map generic PC prefab/child GO names & boss aliases to their exact enemies_world.spr keys */
+    if (!strcmp(out, "splinter_queen"))      snprintf(out, outSz, "%s", "flower_queen_boss");
+    else if (!strcmp(out, "control"))        snprintf(out, outSz, "%s", "shellwood_wasp");
+    else if (!strcmp(out, "enemy"))          snprintf(out, outSz, "%s", "flower_drifter");
 }
 
 static void draw_enemy(const Enemy *e, float cx, float cy) {
@@ -8036,7 +8046,13 @@ int main(void) {
         } else if (g_mode == GM_VIDEO) {
             if (ss_video_update(dt, down)) {
                 if (g_playActAfterVideo) start_act_card(1, g_nextRoomAfterSeq);
-                else { g_mode = GM_PLAY; enter_room(g_nextRoomAfterSeq, 0, 0, true); }
+                else {
+                    g_mode = GM_PLAY;
+                    if (strcmp(R.id, g_nextRoomAfterSeq) != 0)
+                        enter_room(g_nextRoomAfterSeq, 0, 0, true);
+                    else
+                        g_gateCd = 0.25f;
+                }
             }
         } else if (g_mode == GM_ACTCARD) {
             g_seqT += dt;
@@ -8477,10 +8493,36 @@ int main(void) {
                                 }
                             }
                         }
+                        /* Always allow resting at a Bench BEFORE nearby props/wishboards so benches are never hijacked */
+                        if (!acted) {
+                            for (int i = 0; i < R.nbenches; i++) {
+                                if (fabsf(P.x - R.benches[i].x) < 2.2f && fabsf(P.y - R.benches[i].y) < 2.5f) {
+                                    P.hp = P.maxHp; P.silk = P.silkMax;
+                                    P.sitting = true; P.x = R.benches[i].x; P.vx = 0; P.vy = 0;
+                                    if (tool_is_owned(2) || tool_is_owned(4)) {
+                                        while (P.toolAmmo < 10 && (P.shards >= 2 || P.toolAmmo < 4)) {
+                                            if (P.shards >= 2) P.shards -= 2;
+                                            P.toolAmmo++;
+                                        }
+                                    }
+                                    save_bench_store(R.id, R.benches[i].x, R.benches[i].y);
+                                    ss_audio_sfx("bind");
+#ifdef __HOST__
+                                    HMET.benchesRested++;
+#endif
+                                    burst_parts(P.x, P.y + 1.0f, 16, 4.5f, 0.55f, 2.8f, -2.0f, 255, 248, 220);
+                                    acted = true;
+                                    break;
+                                }
+                            }
+                        }
                         if (!acted) {
                             for (int i = 0; i < R.nmechs; i++) {
                                 MechObj *m = &R.mechs[i];
                                 if (m->triggered && m->kind != 3) continue;
+                                /* Use exact WISH_BOARDS[] coordinates for bonetown/belltown/song_enclave instead of noisy Unity sub-objects */
+                                if (m->kind == 3 && (!strcmp(R.id, "bonetown") || !strcmp(R.id, "belltown") || !strcmp(R.id, "song_enclave")))
+                                    continue;
                                 if ((m->kind == 2 || m->kind == 3) && fabsf(P.x - m->x) < 2.8f && fabsf(P.y - m->y) < 3.0f) {
                                     if (m->kind == 2) {
                                         if (P.rosaries >= 30) {
@@ -8604,28 +8646,6 @@ int main(void) {
                                         acted = true;
                                         break;
                                     }
-                                }
-                            }
-                        }
-                        if (!acted) {
-                            for (int i = 0; i < R.nbenches; i++) {
-                                if (fabsf(P.x - R.benches[i].x) < 2.2f && fabsf(P.y - R.benches[i].y) < 2.5f) {
-                                    P.hp = P.maxHp; P.silk = P.silkMax;
-                                    P.sitting = true; P.x = R.benches[i].x; P.vx = 0; P.vy = 0;
-                                    if (tool_is_owned(2) || tool_is_owned(4)) {
-                                        while (P.toolAmmo < 10 && (P.shards >= 2 || P.toolAmmo < 4)) {
-                                            if (P.shards >= 2) P.shards -= 2;
-                                            P.toolAmmo++;
-                                        }
-                                    }
-                                    save_bench_store(R.id, R.benches[i].x, R.benches[i].y);
-                                    ss_audio_sfx("bind");
-#ifdef __HOST__
-                                    HMET.benchesRested++;
-#endif
-                                    burst_parts(P.x, P.y + 1.0f, 16, 4.5f, 0.55f, 2.8f, -2.0f, 255, 248, 220);
-                                    acted = true;
-                                    break;
                                 }
                             }
                         }
