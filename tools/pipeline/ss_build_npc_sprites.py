@@ -33,22 +33,32 @@ AA_DIR = os.path.join(GAME_DIR, "Hollow Knight Silksong_Data", "StreamingAssets"
 
 # (idx, bundle, collection, idle_prefs, talk_prefs, walk_prefs_or_None, target_h, flip_default_to_right)
 NPC_SPECS = [
-    (0,  "tk2dcollections_assets_areamoss.bundle",      "Bonechurch Shopkeep Cln",("Bonechurch_shopkeep", ""),                               ("Bonechurch_shopkeep_sing", "Bonechurch_shopkeep"), None, 48, False),
-    (1,  "tk2dcollections_assets_areabone.bundle",      "Fixer Pilgrim Cln",      ("Fixer_idle_stand_right", "Fixer_Pilgrim_talk_idle"),     ("Fixer_Pilgrim_talk_idle", "Fixer_idle_sing"),  None, 46, False),
-    (2,  "tk2dcollections_assets_areabone.bundle",      "Bonetown Resident Cln",  ("WP_look_right", "WP_look_idle"),                           ("WP_talk_right", "WP_sing"),                    ("WP_look_idle", "WP_look_right"), 44, False),
-    (3,  "tk2dcollections_assets_areamoss.bundle",      "Moss Creep Cln",         ("Creep_idle", "Creep_"),                                    ("Creep_talk", "Creep_shake_sing"),              None, 38, False),
-    (4,  "tk2dcollections_assets_areabell.bundle",      "Belltown Shop Cln",      ("belltown_shop_standard", "belltown_shop"),                 ("belltown_shop_sing", "belltown_shop_standard"),None, 46, False),
-    (5,  "tk2dcollections_assets_areabell.bundle",      "Belltown Greeter Cln",   ("belltown_greeter_idle", "belltown_greeter_antic"),         ("belltown_greeter_wave", "belltown_greeter_sing"), ("belltown_greeter_walk", "belltown_greeter_idle"), 46, False),
-    (6,  "tk2dcollections_assets_areadocks.bundle",     "Forge Daughter Cln",     ("idle_look_right_loop", "antic"),                       ("talk_idle", "sing"),                          None, 48, False),
-    (7,  "tk2dcollections_assets_areasong.bundle",      "Song Administrator Cln", ("rest", "antic"),                                       ("antic", "rest"),                              None, 48, True),
-    (8,  "tk2dcollections_assets_arealibrary.bundle",   "Librarian Cln",          ("L_idle", "t1_idle"),                                   ("sing", "L_idle"),                             ("t1_move", "L_idle"), 48, True),
-    (9,  "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Boatbug Cln",        ("BB_boat_idle", "BB_into_boat_idle"),                   ("BB_left_talk", "BB_boat_sing"),               None, 46, True),
-    (10, "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Pirate Boss Cln",    ("PB_idle", "BPB_"),                                     ("BPB_back_turn_talk", "PB_idle"),              ("PB_walk", "PB_run", "PB_idle"), 50, False),
-    (11, "tk2dcollections_assets_areasong.bundle",      "Sherma Caretaker Cln",   ("idle", "antic"),                                           ("sing", "caretaker_sherma_listen"),             ("idle", "turn"), 44, False),
-    (12, "tk2dcollections_assets_mapper.bundle",        "Mapper Sit Cln",         ("mapper_sit", "mapper_sit_left_look"),                      ("mapper_sit_sing", "sit_sing"),                 None, 46, False),
-    (13, "tk2dcollections_assets_areabell.bundle",      "Relic Dealer Cln",       ("observe", "rest_tail"),                                    ("listen_talk", "sing"),                         ("rest_rummage", "observe"), 46, True),
-    (14, "tk2dcollections_assets_areabell.bundle",      "Plinney Inside Cln",     ("plinney_inside", ""),                                        ("plinney_into_sing", "plinney_inside"),         None, 46, False),
-    (15, "tk2dcollectionspatch_assets_areabay.bundle",  "Bay Shopkeeper Cln",     ("BS_sing", "BS_shake_tentacles", "BS_antic_shake"),         ("BS_sing_tentacles", "BS_sing"),                None, 48, False),
+    (0,  "tk2dcollections_assets_areamoss.bundle",       "Bonechurch Shopkeep Cln",  ("Bonechurch_shopkeep", ""),                               ("Bonechurch_shopkeep_sing", "Bonechurch_shopkeep"), None, 48, False),
+    (1,  "tk2dcollections_assets_areabone.bundle",       "Fixer Pilgrim Cln",        ("Fixer_idle_stand_right", "Fixer_Pilgrim_talk_idle"),     ("Fixer_Pilgrim_talk_idle", "Fixer_idle_sing"),  None, 46, False),
+    (2,  "tk2dcollections_assets_areabone.bundle",       "Bonetown Resident Cln",    ("WP_look_right", "WP_look_idle"),                           ("WP_talk_right", "WP_sing"),                    ("WP_look_idle", "WP_look_right"), 44, False),
+    (3,  "tk2dcollections_assets_areamoss.bundle",       "Moss Creep Cln",           ("Creep_idle", "Creep_"),                                    ("Creep_talk", "Creep_shake_sing"),              None, 38, False),
+    (4,  "tk2dcollections_assets_areabell.bundle",       "Belltown Shop Cln",        ("belltown_shop_standard", "belltown_shop"),                 ("belltown_shop_sing", "belltown_shop_standard"),None, 46, False),
+    (5,  "tk2dcollections_assets_areabell.bundle",       "Belltown Greeter Cln",     ("belltown_greeter_idle", "belltown_greeter_antic"),         ("belltown_greeter_wave", "belltown_greeter_sing"), ("belltown_greeter_walk", "belltown_greeter_idle"), 46, False),
+    (6,  "tk2dcollections_assets_areadocks.bundle",      "Forge Daughter Cln",       ("idle_look_right_loop", "antic"),                           ("talk_idle", "sing"),                           None, 48, False),
+    (7,  "tk2dcollections_assets_areasong.bundle",       "Song Administrator Cln",   ("rest", "antic"),                                           ("antic", "rest"),                               None, 48, True),
+    (8,  "tk2dcollections_assets_arealibrary.bundle",    "Librarian Cln",            ("L_idle", "t1_idle"),                                       ("sing", "L_idle"),                              ("t1_move", "L_idle"), 48, True),
+    (9,  "tk2dcollectionspatch_assets_areabay.bundle",   "Bay Boatbug Cln",          ("BB_boat_idle", "BB_into_boat_idle"),                       ("BB_left_talk", "BB_boat_sing"),                None, 46, True),
+    (10, "tk2dcollections_assets_areatutorial.bundle",   "Churchkeeper Cln",         ("Chuchkeeper", ""),                                         ("Churchkeeper_talk_up", "Chuchkeeper"),         None, 48, True),
+    (11, "tk2dcollections_assets_sherma.bundle",         "Sherma Cln",               ("CP_idle", "CP_listen"),                                    ("CP_talk", "CP_excited_chime"),                 ("CP_idle", "CP_antic"), 42, False),
+    (12, "tk2dcollections_assets_mapper.bundle",         "Mapper Sit Cln",           ("mapper_sit", "mapper_sit_left_look"),                      ("mapper_sit_sing", "sit_sing"),                 None, 46, False),
+    (13, "tk2dcollections_assets_areabell.bundle",       "Relic Dealer Cln",         ("observe", "rest_tail"),                                    ("listen_talk", "sing"),                         ("rest_rummage", "observe"), 46, True),
+    (14, "tk2dcollections_assets_areabell.bundle",       "Plinney Inside Cln",       ("plinney_inside", ""),                                      ("plinney_into_sing", "plinney_inside"),         None, 46, False),
+    (15, "tk2dcollectionspatch_assets_areabay.bundle",   "Bay Shopkeeper Cln",       ("BS_sing", "BS_shake_tentacles", "BS_antic_shake"),         ("BS_sing_tentacles", "BS_sing"),                None, 48, False),
+    (16, "tk2dcollections_assets_areabell.bundle",       "Doctor Fly Cln",           ("fly", "antic"),                                            ("talk", "sing"),                                None, 48, False),
+    (17, "tk2dcollections_assets_areawilds.bundle",      "Seamstress Cln",           ("idle", "glance"),                                          ("talk_right", "talk", "sing"),                  None, 48, False),
+    (18, "tk2dcollections_assets_areaunderstore.bundle", "Architect Cln",            ("bottom_idle", "top_idle"),                                 ("talk_right", "talk_left"),                     None, 50, False),
+    (19, "tk2dcollections_assets_areapeak.bundle",       "Peak Mask Maker Cln",      ("MMH", ""),                                                 ("MMH_impact", "MMH"),                           None, 48, False),
+    (20, "tk2dcollections_assets_areaswamp.bundle",      "Huntress Cln",             ("Huntress", ""),                                            ("Huntress_startle", "Huntress"),                None, 50, False),
+    (21, "tk2dcollections_assets_areapeak.bundle",       "Pinstress Interior NPC Cln",("pinstress_hut_idle", ""),                                 ("pinstress_hut_talk_left", "pinstress_interior_sing"), ("pinstress_interior_walk", "pinstress_hut_idle"), 48, False),
+    (22, "tk2dcollections_assets_fleacaravan.bundle",    "Caravan Troupe Leader Cln",("CL_idle", "antic"),                                        ("troupe_leader_sing", "wave"),                  ("CL_idle", "turn"), 48, False),
+    (23, "tk2dcollections_assets_areadocks.bundle",      "Ballow Diving Bell Cln",   ("Ballow_Diving_Bell_Control_room", "Ballow_Diving_Bell_repair"), ("Ballow_Diving_Bell_repair_sing", "Ballow_Diving_Bell_repair"), None, 46, False),
+    (24, "tk2dcollections_assets_areagreymoor.bundle",   "Hunter Fan Inside Cln",    ("Hunter_fan_idle", "HF_inside_write"),                      ("Nuu_pen_sing", "HF_inside_write"),             ("Hunter_fan_idle", "HF_inside_write"), 42, False),
+    (25, "tk2dcollections_assets_mrmushroom.bundle",     "Mr Mushroom Cln",          ("mrmush_idle", "mrmush_rest"),                              ("MM_sing", "mm_fay_talk"),                      None, 44, False),
 ]
 
 
@@ -252,9 +262,11 @@ def main():
 
     if os.environ.get("SS_NPC_SHEET"):
         cw, ch = 80, 72
-        sheet = Image.new("RGBA", (cw * 4, ch * 4), (24, 22, 30, 255))
-        for k, (idx, cn, im) in enumerate(sheet_previews[:16]):
-            gx, gy = (k % 4) * cw, (k // 4) * ch
+        cols_n = 6
+        rows_n = (len(sheet_previews) + cols_n - 1) // cols_n
+        sheet = Image.new("RGBA", (cw * cols_n, ch * rows_n), (24, 22, 30, 255))
+        for k, (idx, cn, im) in enumerate(sheet_previews):
+            gx, gy = (k % cols_n) * cw, (k // cols_n) * ch
             sheet.alpha_composite(im, (gx + (cw - im.width) // 2, gy + ch - im.height - 6))
         sheet.save(os.environ["SS_NPC_SHEET"])
         print(f"Saved preview sheet: {os.environ['SS_NPC_SHEET']}")

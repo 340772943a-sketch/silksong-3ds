@@ -418,6 +418,29 @@ def run_suite3_sprites():
                    f"{len(tiny_sprites)} near-invisible/tiny sprites (<6px) in enemies_world.spr",
                    ", ".join(tiny_sprites[:10]))
 
+    # Suite 3b: Audit ALL NPC sprites in ss_npcs.spr & ensure distinct characters NEVER share stand-in sprites!
+    npc_names, _ = parse_hksp_names(os.path.join(ROMFS_DIR, "gfx", "ss_npcs.spr"))
+    print(f"  Loaded ss_npcs.spr: {len(npc_names)} named NPC frames")
+    src = open(MAIN_C, encoding="utf-8", errors="ignore").read()
+    m_npcs = re.search(r"static const NpcDef NPCS\[\]\s*=\s*\{(.*?)\};", src, re.S)
+    if m_npcs:
+        by_sid = {}
+        for ln in m_npcs.group(1).splitlines():
+            mm = re.search(r'\{\s*"([^"]+)"\s*,\s*([-0-9.]+)f?\s*,\s*([-0-9.]+)f?\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"[^}]*,\s*(\d+)\s*,\s*\w+\s*,\s*\w+\s*\}', ln)
+            if not mm:
+                continue
+            rm, _, _, nzh, nen, sid = mm.group(1), mm.group(2), mm.group(3), mm.group(4), mm.group(5), int(mm.group(6))
+            if f"npc_{sid}_i0" not in npc_names or f"npc_{sid}_t0" not in npc_names:
+                report_bug("P0", "Suite3-Sprites", rm, f"NPC '{nen}' spriteId={sid} missing from ss_npcs.spr!", f"npc_{sid}_i0/t0")
+            base_char = nen.split("(")[0].strip()
+            by_sid.setdefault(sid, set()).add(base_char)
+        for sid, chars in sorted(by_sid.items()):
+            if len(chars) > 1:
+                report_bug("P0", "Suite3-Sprites", "NPCS", f"Distinct NPCs share stand-in spriteId={sid}!", ", ".join(sorted(chars)))
+        npc_py = open("/home/name/workspace/silksong-3ds/tools/pipeline/ss_build_npc_sprites.py", encoding="utf-8").read()
+        if "Churchkeeper Cln" not in npc_py:
+            report_bug("P0", "Suite3-Sprites", "bonetown", "Chapel Maid (Churchkeeper Cln) missing from ss_build_npc_sprites.py!", "")
+
 
 # ==================== SUITE 4: Simulated Real-Player Playthroughs ====================
 def run_host(label, room_start, script="", env_extra=None, shot_frames=None):
@@ -518,11 +541,28 @@ def run_suite4_playtests():
         if m["gateTransitions"] == 0:
             report_bug("P1", "Suite4-Play", "bonetown", "Walking right from bonetown(310,6) did not trigger bone_01 transition", str(m))
 
-    # Test 7: bonetown first visit (MUST have 1 merchant only, NO Shakra!)
-    rc, m, _ = run_host("pt_bonetown_first", "bonetown 55.0 6.0",
-                        script="40:RIGHT;120:NONE", shot_frames=[45, 110])
+    # Test 7: bonetown collapse -> Chapel Maid full 4-stage dialogue -> AFTER dialogue closes, Chapel Maid MUST STILL BE VISIBLE!
+    a_taps = ";".join(["4:A;4:NONE"] * 26)
+    rc, m, _ = run_host("pt_bonetown_chapel_maid", "bonetown 55.0 6.0",
+                        script=f"260:RIGHT;120:NONE;{a_taps};20:NONE", shot_frames=[385, 595])
     if m:
-        print(f"  [bonetown collapse] x={m['x']:.1f} y={m['y']:.1f} hp={m['hp']}")
+        print(f"  [bonetown Chapel Maid] x={m['x']:.1f} dlgs={m['dialoguesOpened']} dlgOpen={m['dlgOpen']} visNpcs={m['visibleNpcs']} nearNpcVis={m['nearNpcVisible']}")
+        if m["dialoguesOpened"] < 1:
+            report_bug("P0", "Suite4-Play", "bonetown", "Chapel Maid wakeup dialogue did not trigger after bonetown collapse!", str(m))
+        if m["dlgOpen"] != 0:
+            report_bug("P1", "Suite4-Play", "bonetown", "Chapel Maid dialogue stayed stuck open after 22 A-taps", str(m))
+        if m["nearNpcVisible"] < 1:
+            report_bug("P0", "Suite4-Play", "bonetown", "Chapel Maid VANISHED right after dialogue finished!", str(m))
+
+    # Test 7b: bone_04 Shakra dialogue -> AFTER dialogue closes, Shakra MUST NOT VANISH mid-room!
+    rc, m, _ = run_host("pt_bone04_shakra", "bone_04 56.5 12.0",
+                        script="10:NONE;4:UP;6:NONE;" + ";".join(["4:A;4:NONE"] * 12) + ";15:NONE", shot_frames=[20, 125])
+    if m:
+        print(f"  [bone_04 Shakra] dlgs={m['dialoguesOpened']} dlgOpen={m['dlgOpen']} visNpcs={m['visibleNpcs']} nearNpcVis={m['nearNpcVisible']}")
+        if m["dialoguesOpened"] < 1:
+            report_bug("P0", "Suite4-Play", "bone_04", "Pressing UP beside Shakra did not open dialogue!", str(m))
+        if m["nearNpcVisible"] < 1:
+            report_bug("P0", "Suite4-Play", "bone_04", "Shakra VANISHED immediately after talking to her in bone_04!", str(m))
 
     # Test 8: Belltown door5 -> belltown_room_spare (skip bellhart_intro cutscene after 1.0s=60f with B, then press UP at door5!)
     rc, m, _ = run_host("pt_belltown_door5", "belltown 60.8 39.5",

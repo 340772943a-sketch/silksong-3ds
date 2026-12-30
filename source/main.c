@@ -2326,6 +2326,7 @@ typedef struct {
 } NpcDef;
 
 static const NpcDef NPCS[] = {
+    { "bonetown",                 72.0f,  6.0f, "教堂侍女",        "Chapel Maid",        "Cuidadora",         "Bonebottom", "BB_CARETAKER_REPEAT",          false, 0.0f, 0, 10, 0,                   0 },
     { "bonetown",                277.1f,  6.0f, "佩布 (骨底商店)", "Pebb (Shop)",        "Pebb (Tienda)",     "Bonebottom", "BB_SHOPKEEP_MEET",             true,  0.0f, 1,  0, 0,                   0 },
     { "bonetown",                286.4f,  6.0f, "修补匠 (菲克瑟)", "Fixer Pilgrim",      "Reparador",         "Bonebottom", "BB_FIXER_GENERIC",             false, 3.0f, 0,  1, STORY_BONETOWN_WEAK, 0 },
     { "bonetown",                246.0f,  6.0f, "朝圣者",          "Pilgrim",            "Peregrino",         "Bonebottom", "BB_RESIDENT_PILGRIMSREST",     false, 4.5f, 0,  2, STORY_BONETOWN_WEAK, 0 },
@@ -2342,18 +2343,18 @@ static const NpcDef NPCS[] = {
     { "belltown_room_relic",      26.3f,  6.0f, "斯克朗奇 (遗物)", "Scrounge (Relics)",  "Scrounge (Rel.)",   "Belltown",   "RELIC_DEALER_MEET",            true,  2.5f, 7, 13, 0,                   0 },
     { "belltown_room_pinsmith",   25.8f,  6.0f, "普林尼 (针匠)",   "Plinney (Pinmaster)","Plinney (Agujas)",  "Belltown",   "PINSMITH_QUEST_REPEAT",        true,  0.0f, 4, 14, 0,                   0 },
     { "bay_shop",                 18.4f,  5.0f, "海湾商人",        "Bay Shopkeeper",     "Mercader Bahía",    "Bay",        "BAY_SHOP_MEET",                true,  0.0f, 1, 15, 0,                   0 },
-    /* Extended Authentic PC NPCs (verified coordinates from Unity scene bundles) */
-    { "belltown_room_doctor",     26.8f,  4.0f, "雅纳碧医生",      "Doctor Yarnaby",     "Dra. Yarnaby",      "Belltown",   "DOCTOR_CURSE_FIX_OFFER",       false, 0.0f, 0, 13, 0,                   0 },
-    { "bone_east_umbrella",       27.6f,  6.0f, "裁缝师",          "Seamstress",         "Costurera",         "Wilds",      "SEAMSTRESS_BROLLY_QUEST_OFFER",false, 0.0f, 0,  1, 0,                   0 },
-    { "under_17",                 75.9f, 23.0f, "第十二建筑师",    "Twelfth Architect",  "Arquitecto XII",    "Under",      "ARCHITECT_SHOP_TALK_REPEAT",   true,  0.0f, 8,  7, 0,                   0 },
-    { "peak_mask_maker",          19.7f,  5.0f, "面具制作师",      "Mask Maker",         "Forjador Máscaras", "Peak",       "MASK_MAKER_MEET",              false, 0.0f, 0,  8, 0,                   0 },
-    { "room_huntress",            14.0f,  5.0f, "女猎手",          "Huntress",           "Cazadora",          "Wilds",      "HUNTRESS_QUEST_DECLINE",       false, 0.0f, 0, 12, 0,                   0 },
-    { "room_pinstress",           25.1f,  6.0f, "针艺大师",        "Pinstress",          "Maestra Agujas",    "Quests",     "QUEST_PINSTRESS_BATTLE_PRE_DESC_WALL", false, 0.0f, 0, 14, 0,          0 },
-    { "room_caravan_interior",    14.1f,  5.0f, "穆什卡 (旅团长)", "Mooshka (Caravan)",  "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 0.0f, 0,  2, 0,                   0 },
-    { "greymoor_08",              42.5f,  3.0f, "穆什卡 (跳蚤旅团)","Mooshka (Caravan)", "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 2.5f, 0,  2, 0,                   0 },
-    { "room_diving_bell",         22.5f,  6.0f, "巴洛 (潜钟技师)", "Ballow (Diving Bell)","Ballow",           "Forge",      "BALLOW_DIVING_BELL_PT2",       false, 0.0f, 0,  6, 0,                   0 },
-    { "halfway_01",               25.1f, 19.0f, "努努 (猎人图鉴)", "Nuu (Journal)",      "Nuu",               "Caravan",    "TROUPE_MEMBER_SHORT_BREW_FULL",false, 1.5f, 0, 11, 0,                   0 },
-    { "bone_east_14b",           246.0f, 19.0f, "蘑菇先生",        "Mr. Mushroom",       "Sr. Champiñón",     "Quests",     "QUEST_MRMUSHROOM_DESC_END",    false, 0.0f, 0,  3, 0,                   0 },
+    /* Extended Authentic PC NPCs (verified coordinates & dedicated sprites from Unity scene/tk2d bundles) */
+    { "belltown_room_doctor",     26.8f,  4.0f, "雅纳碧医生",      "Doctor Yarnaby",     "Dra. Yarnaby",      "Belltown",   "DOCTOR_CURSE_FIX_OFFER",       false, 0.0f, 0, 16, 0,                   0 },
+    { "bone_east_umbrella",       27.6f,  6.0f, "裁缝师",          "Seamstress",         "Costurera",         "Wilds",      "SEAMSTRESS_BROLLY_QUEST_OFFER",false, 0.0f, 0, 17, 0,                   0 },
+    { "under_17",                 75.9f, 23.0f, "第十二建筑师",    "Twelfth Architect",  "Arquitecto XII",    "Under",      "ARCHITECT_SHOP_TALK_REPEAT",   true,  0.0f, 8, 18, 0,                   0 },
+    { "peak_mask_maker",          19.7f,  5.0f, "面具制作师",      "Mask Maker",         "Forjador Máscaras", "Peak",       "MASK_MAKER_MEET",              false, 0.0f, 0, 19, 0,                   0 },
+    { "room_huntress",            14.0f,  5.0f, "女猎手",          "Huntress",           "Cazadora",          "Wilds",      "HUNTRESS_QUEST_DECLINE",       false, 0.0f, 0, 20, 0,                   0 },
+    { "room_pinstress",           25.1f,  6.0f, "针艺大师",        "Pinstress",          "Maestra Agujas",    "Quests",     "QUEST_PINSTRESS_BATTLE_PRE_DESC_WALL", false, 0.0f, 0, 21, 0,          0 },
+    { "room_caravan_interior",    14.1f,  5.0f, "穆什卡 (旅团长)", "Mooshka (Caravan)",  "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 0.0f, 0, 22, 0,                   0 },
+    { "greymoor_08",              42.5f,  3.0f, "穆什卡 (跳蚤旅团)","Mooshka (Caravan)", "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 2.5f, 0, 22, 0,                   0 },
+    { "room_diving_bell",         22.5f,  6.0f, "巴洛 (潜钟技师)", "Ballow (Diving Bell)","Ballow",           "Forge",      "BALLOW_DIVING_BELL_PT2",       false, 0.0f, 0, 23, 0,                   0 },
+    { "halfway_01",               25.1f, 19.0f, "努努 (猎人图鉴)", "Nuu (Journal)",      "Nuu",               "Caravan",    "TROUPE_MEMBER_SHORT_BREW_FULL",false, 1.5f, 0, 24, 0,                   0 },
+    { "bone_east_14b",           246.0f, 19.0f, "蘑菇先生",        "Mr. Mushroom",       "Sr. Champiñón",     "Quests",     "QUEST_MRMUSHROOM_DESC_END",    false, 0.0f, 0, 25, 0,                   0 },
 };
 #define NUM_NPCS ((int)(sizeof(NPCS)/sizeof(NPCS[0])))
 
@@ -2363,9 +2364,11 @@ typedef struct {
 } NpcState;
 static NpcState g_npcState[NUM_NPCS];
 static int g_activeNpcIdx = -1;
+static bool g_shakraStayInBone04 = false;
 
 static void npcs_reset(void) {
     g_activeNpcIdx = -1;
+    g_shakraStayInBone04 = false;
     for (int ni = 0; ni < NUM_NPCS; ni++) {
         g_npcState[ni].x = NPCS[ni].x;
         g_npcState[ni].vx = 0.0f;
@@ -2378,6 +2381,8 @@ static void npcs_reset(void) {
 static bool npc_is_visible(int i) {
     if (i < 0 || i >= NUM_NPCS) return false;
     if (strcmp(NPCS[i].room, R.id) != 0) return false;
+    /* Keep Shakra visible in bone_04 for the entire stay after first meeting her — never vanish mid-room! */
+    if (!strcmp(NPCS[i].room, "bone_04") && NPCS[i].spriteId == 12 && g_shakraStayInBone04) return true;
     if ((g_storyFlags & NPCS[i].reqStory) != NPCS[i].reqStory) return false;
     if (NPCS[i].forbidStory && (g_storyFlags & NPCS[i].forbidStory) != 0) return false;
     return true;
@@ -6162,22 +6167,6 @@ static void draw_top(void) {
             zh_draw_centered(hint, nx, groundY - 58.0f, 0.46f, C2D_Color32(255, 248, 225, 255));
         }
     }
-    // Render Chapel Maid at bonetown entrance during the collapse/wakeup story sequence
-    if (!strcmp(R.id, "bonetown") &&
-        (!(g_storyFlags & STORY_BONETOWN_WEAK) || g_faintT > 0.0f || g_storyDlgStage > 0 ||
-         (D.open && (strstr(D.speaker, "侍女") || strstr(D.speaker, "Maid") || strstr(D.speaker, "Cuidadora"))))) {
-        bool mtalk = D.open && (strstr(D.speaker, "侍女") || strstr(D.speaker, "Maid") || strstr(D.speaker, "Cuidadora"));
-        char mkey[24];
-        if (mtalk) snprintf(mkey, sizeof mkey, "npc_11_t%d", ((int)(g_uiClock * 5.0f)) & 1);
-        else       snprintf(mkey, sizeof mkey, "npc_11_i%d", ((int)(g_uiClock * 4.0f)) & 3);
-        int mfi = spr_named(&S_NPCS, mkey);
-        if (mfi < 0) mfi = spr_named(&S_NPCS, "npc_11_i0");
-        if (mfi >= 0) {
-            float mx = (71.2f - cx) * PPU + TOP_W / 2.0f;
-            float mgy = (cy - 6.0f) * PPU + TOP_H / 2.0f;
-            spr_draw_z(&S_NPCS, mfi, mx, mgy + 4.0f, 0.62f, P.x < 71.2f);
-        }
-    }
     draw_drops(cx, cy);
 
     if (P.curAnim >= 0 && !(P.invulnT > 0 && ((int)(g_uiClock * 20.0f) & 1))) {
@@ -8390,6 +8379,8 @@ int main(void) {
                     if (g_faintT <= 0.0f) {
                         g_faintT = 0.0f;
                         const char *mn = (g_lang == LANG_ZH) ? "教堂侍女" : (g_lang == LANG_ES ? "Cuidadora" : "Chapel Maid");
+                        g_activeNpcIdx = 0; /* Chapel Maid is NPCS[0] — animate talking & keep permanent! */
+                        g_npcState[0].facing = (P.x < NPCS[0].x) ? -1 : 1;
                         g_storyDlgStage = 1;
                         g_dlgHasShop = false;
                         play_anim("Wake Up Ground", true);
@@ -8667,7 +8658,10 @@ int main(void) {
                                                      (g_lang == LANG_ES ? NPCS[i].nameEs : NPCS[i].nameEn);
                                     g_activeNpcIdx = i;
                                     g_dlgHasShop = NPCS[i].isShop;
-                                    if (NPCS[i].spriteId == 12) g_storyFlags |= STORY_MET_SHAKRA;
+                                    if (NPCS[i].spriteId == 12) {
+                                        g_storyFlags |= STORY_MET_SHAKRA;
+                                        if (!strcmp(R.id, "bone_04")) g_shakraStayInBone04 = true;
+                                    }
                                     /* Authentic special NPC story/service gifts! */
                                     if (!strcmp(NPCS[i].room, "belltown_room_doctor")) {
                                         P.hp = P.maxHp; P.silk = P.silkMax;
@@ -8714,7 +8708,10 @@ int main(void) {
                                 const char *nm = (g_lang == LANG_ZH) ? NPCS[i].nameZh :
                                                  (g_lang == LANG_ES ? NPCS[i].nameEs : NPCS[i].nameEn);
                                 g_activeNpcIdx = i;
-                                if (NPCS[i].spriteId == 12) g_storyFlags |= STORY_MET_SHAKRA;
+                                if (NPCS[i].spriteId == 12) {
+                                    g_storyFlags |= STORY_MET_SHAKRA;
+                                    if (!strcmp(R.id, "bone_04")) g_shakraStayInBone04 = true;
+                                }
                                 snprintf(g_shopTitle, sizeof g_shopTitle, "%s", nm);
                                 g_shopOpen = true; g_shopSel = shop_first_visible();
                                 break;
@@ -8880,6 +8877,13 @@ done:
             (P.hasChargeSlash ? 1u<<4 : 0) | (P.hasSuperJump ? 1u<<5 : 0) | (P.hasHarpoonDash ? 1u<<6 : 0) |
             (P.hasNeedolin ? 1u<<7 : 0) | (P.hasQuill ? 1u<<8 : 0) | (P.hasBind ? 1u<<9 : 0) | (P.hasSprint ? 1u<<10 : 0);
         for (int k = 0; k < 6; k++) if (P.hasSilkSkill[k]) abMask |= (1u << (11 + k));
+        int visNpcs = 0, nearNpcVis = 0;
+        for (int i = 0; i < NUM_NPCS; i++) {
+            if (npc_is_visible(i)) {
+                visNpcs++;
+                if (fabsf(P.x - g_npcState[i].x) < 8.0f && fabsf(P.y - NPCS[i].y) < 5.0f) nearNpcVis++;
+            }
+        }
         printf("{\"room\":\"%s\",\"roomW\":%d,\"roomH\":%d,\"x\":%.3f,\"y\":%.3f,\"minX\":%.3f,\"maxX\":%.3f,\"minY\":%.3f,\"maxY\":%.3f,"
                "\"maxVx\":%.3f,\"maxVy\":%.3f,\"minVy\":%.3f,\"maxWaterVx\":%.3f,\"hp\":%d,\"maxHp\":%d,\"silk\":%d,\"silkMax\":%d,"
                "\"nailDamage\":%d,\"rosaries\":%d,\"shards\":%d,\"crest\":%d,\"crestId\":\"%s\",\"equippedTools\":%d,"
@@ -8892,6 +8896,7 @@ done:
                "\"needolinPlays\":%d,\"roomsMapped\":%d,\"pickupsCollected\":%d,"
                "\"bossRoars\":%d,\"bossPhaseMax\":%d,\"bossStuns\":%d,\"bossDefeated\":%d,"
                "\"platLandings\":%d,\"ladderClimbs\":%d,\"spoolsBroken\":%d,\"shopPurchases\":%d,\"dialoguesOpened\":%d,"
+               "\"visibleNpcs\":%d,\"nearNpcVisible\":%d,\"dlgOpen\":%d,"
                "\"nplats\":%d,\"nladders\":%d,\"nspools\":%d,\"frames\":%ld}\n",
                R.id, R.w, R.h, P.x, P.y, HMET.minX, HMET.maxX, HMET.minY, HMET.maxY,
                HMET.maxVx, HMET.maxVy, HMET.minVy, HMET.maxWaterVx, P.hp, P.maxHp, P.silk, P.silkMax,
@@ -8905,6 +8910,7 @@ done:
                HMET.needolinPlays, HMET.roomsMapped, HMET.pickupsCollected,
                HMET.bossRoars, HMET.bossPhaseMax, HMET.bossStuns, HMET.bossDefeated,
                HMET.platLandings, HMET.ladderClimbs, HMET.spoolsBroken, HMET.shopPurchases, HMET.dialoguesOpened,
+               visNpcs, nearNpcVis, D.open ? 1 : 0,
                R.nplats, R.nladders, R.nspools, host_frame());
     }
 #endif
