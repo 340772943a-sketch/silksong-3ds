@@ -510,7 +510,7 @@ static float g_weakT = 0.0f;      /* >0: Hornet staggered/weak but playable */
 static float g_weakShakeCd = 0.0f;
 static int   g_weakMode = 0;      /* 0=none, 1=short tremor, 2=bonetown weak walk */
 static float g_faintT = 0.0f;     /* >0: bonetown collapse -> fade -> Chapel Maid wakeup */
-static int   g_storyDlgStage = 0; /* 1..3 chains BB_CARETAKER_MEET_1..3 */
+static int   g_storyDlgStage = 0; /* 1..4 chains BB_CARETAKER_MEET_1..3 -> New Objective */
 static u32   g_mapsOwnedMask = 0; /* bit i = owns map for region id i (0..15) */
 static float g_bugCryCd = 0.0f;   /* cooldown between ambient bug aggro/attack cries */
 static float g_hornetVoiceCd = 0.0f; /* cooldown between Hornet iconic battle cries */
@@ -542,7 +542,7 @@ static int   g_questTabSel      = 0;
 
 /* Animated "New Wish / Wish Granted" HUD Banner */
 static float g_questBannerT     = 0.0f;
-static int   g_questBannerKind  = 0; /* 1=Accepted, 2=Completed, 3=Updated, 4=Achievement */
+static int   g_questBannerKind  = 0; /* 0=New Objective, 1=New Wish, 2=Wish Granted, 3=Updated, 4=Achievement */
 static char  g_questBannerTitle[96] = "";
 static char  g_questBannerSub[96]   = "";
 static void  quests_on_enter_room(const char *id);
@@ -2219,7 +2219,7 @@ static void player_init_new_game(void) {
     memset(g_collectedLog, 0, sizeof g_collectedLog);
     g_storyFlags = 0;
     g_mapsOwnedMask = 0;
-    g_questsAccepted = (1u << 0); /* Auto-accept Main Quest: Great Citadel */
+    g_questsAccepted = 0; /* Granted after Chapel Maid wakeup dialogue in Bone Bottom */
     g_questsCompleted = 0;
     g_courierHp = 0;
     g_specialCharms = 0;
@@ -2505,7 +2505,7 @@ static int quest_progress(int qi) {
 
 static void trigger_quest_banner(int kind, const char *title, const char *sub) {
     g_questBannerKind = kind;
-    g_questBannerT = 3.6f;
+    g_questBannerT = 3.8f;
     snprintf(g_questBannerTitle, sizeof g_questBannerTitle, "%s", title ? title : "");
     snprintf(g_questBannerSub, sizeof g_questBannerSub, "%s", sub ? sub : "");
     ss_audio_sfx((kind == 2 || kind == 4) ? "sfx_wish_done" : "sfx_wish_new");
@@ -2517,8 +2517,12 @@ static void quest_accept(int qi) {
     if ((g_questsAccepted & (1u << qi)) || (g_questsCompleted & (1u << qi))) return;
     g_questsAccepted |= (1u << qi);
     if (QUESTS[qi].kind == 8) g_courierHp = 3;
-    const char *sub = (g_lang == LANG_ZH) ? "已承接祈愿 · 查看背包[祈愿]页" : "Wish Promised · Check Wishes tab";
-    trigger_quest_banner(1, quest_title(qi), sub);
+    if (QUESTS[qi].board < 0) {
+        trigger_quest_banner(0, quest_title(qi), quest_desc(qi));
+    } else {
+        const char *sub = (g_lang == LANG_ZH) ? "已承接祈愿 · 查看背包[祈愿]页" : "Wish Promised · Check Wishes tab";
+        trigger_quest_banner(1, quest_title(qi), sub);
+    }
 }
 
 static void upgrade_silk_spool(int delta);
@@ -2666,8 +2670,11 @@ static void quests_check_auto(void) {
 
 static void quests_on_enter_room(const char *id) {
     if (!strcmp(id, "belltown_room_spare")) g_bellhomeMask |= (1u << 0) | (1u << 1);
-    if (!strcmp(id, "bonetown") && !(g_questsAccepted & (1u << 0)) && !(g_questsCompleted & (1u << 0))) {
-        quest_accept(0);
+    /* Quest 0 (The Great Citadel) is revealed by Chapel Maid's wakeup dialogue in bonetown;
+       silently ensure it's tracked if loading an old save in a later zone. */
+    if (strncmp(id, "tut_", 4) != 0 && strcmp(id, "bonetown") != 0 &&
+        !(g_questsAccepted & (1u << 0)) && !(g_questsCompleted & (1u << 0))) {
+        g_questsAccepted |= (1u << 0);
     }
     for (int i = 0; i < NUM_TUBES; i++) {
         if (!strcmp(id, TUBES[i].room)) { g_tubeMask |= (1u << i) | 1u; break; }
@@ -5453,6 +5460,15 @@ static void extra_draw(const char *name, float cx, float cy, float sc, float z) 
     C2D_DrawImageAt(f->img, floorf(cx + f->ox * sc), floorf(cy + f->oy * sc), z, NULL, sc, sc);
 }
 
+static void extra_draw_xy_tint(const char *name, float cx, float cy, float sx, float sy, float z, u32 color, float blend) {
+    int fi = spr_named(&S_EXTRA, name);
+    if (fi < 0) return;
+    const Frame *f = &S_EXTRA.frames[fi];
+    C2D_ImageTint tint;
+    C2D_PlainImageTint(&tint, color, blend);
+    C2D_DrawImageAt(f->img, floorf(cx + f->ox * sx), floorf(cy + f->oy * sy), z, &tint, sx, sy);
+}
+
 static void collect_draw_idx(int fi, float cx, float cy, float sc, float z) {
     if (fi < 0 || fi >= S_COLLECT.nframes) return;
     const Frame *f = &S_COLLECT.frames[fi];
@@ -6130,7 +6146,7 @@ static void draw_top(void) {
             float pulse = 0.55f + 0.20f * sinf(g_uiClock * 4.5f);
             draw_glow(wx, wy, 0.55f, 0.42f * pulse, hasReady ? 255 : 230, hasReady ? 225 : 195, hasReady ? 120 : 145, hasReady ? 175 : 115);
             ui_draw_sc_z("map_pin", wx, wy - 6.0f, 0.65f, 0.61f);
-            if (!D.open && !g_shopOpen && !g_wishWallOpen && !g_bellhomeDeskOpen && fabsf(P.x - WISH_BOARDS[wb].x) < 2.8f && fabsf(P.y - WISH_BOARDS[wb].y) < 3.0f) {
+            if (!D.open && !g_shopOpen && !g_wishWallOpen && !g_bellhomeDeskOpen && !g_menuOpen && g_questBannerT <= 0.0f && fabsf(P.x - WISH_BOARDS[wb].x) < 2.8f && fabsf(P.y - WISH_BOARDS[wb].y) < 3.0f) {
                 const char *wh = hasReady
                     ? ((g_lang == LANG_ZH) ? "↑ 祈愿墙 (可交付!)" : "↑ Wish Wall (Ready!)")
                     : ((g_lang == LANG_ZH) ? "↑ 查看祈愿墙" : "↑ Inspect Wish Wall");
@@ -6146,7 +6162,7 @@ static void draw_top(void) {
         if (tx > -36.0f && tx < TOP_W + 36.0f) {
             draw_glow(tx, ty, 0.54f, 0.42f, 245, 205, 115, 130);
             ui_draw_sc_z("tool_ring", tx, ty, 0.60f, 0.61f);
-            if (!D.open && !g_shopOpen && !g_tubeOpen && !g_subOpen && fabsf(P.x - TUBES[ti].x) < 2.8f && fabsf(P.y - TUBES[ti].y) < 3.5f) {
+            if (!D.open && !g_shopOpen && !g_tubeOpen && !g_subOpen && !g_menuOpen && g_questBannerT <= 0.0f && fabsf(P.x - TUBES[ti].x) < 2.8f && fabsf(P.y - TUBES[ti].y) < 3.5f) {
                 zh_draw_centered((g_lang == LANG_ZH) ? "↑ 搭乘圣脉枢管" : "↑ Ventrica Tube", tx, ty - 22.0f, 0.46f, C2D_Color32(255, 236, 165, 255));
             }
         }
@@ -6159,7 +6175,7 @@ static void draw_top(void) {
         if (sxp > -36.0f && sxp < TOP_W + 36.0f) {
             draw_glow(sxp, syp, 0.54f, 0.44f, 110, 215, 245, 135);
             ui_draw_sc_z("tool_compass", sxp, syp, 0.64f, 0.61f);
-            if (!D.open && !g_shopOpen && !g_tubeOpen && !g_subOpen && fabsf(P.x - SUBS[si].x) < 3.0f && fabsf(P.y - SUBS[si].y) < 3.5f) {
+            if (!D.open && !g_shopOpen && !g_tubeOpen && !g_subOpen && !g_menuOpen && g_questBannerT <= 0.0f && fabsf(P.x - SUBS[si].x) < 3.0f && fabsf(P.y - SUBS[si].y) < 3.5f) {
                 zh_draw_centered((g_lang == LANG_ZH) ? "↑ 搭乘海湾潜艇" : "↑ Bay Submersible", sxp, syp - 22.0f, 0.46f, C2D_Color32(175, 242, 255, 255));
             }
         }
@@ -6172,7 +6188,7 @@ static void draw_top(void) {
         float dyp = (cy - by - 1.6f) * PPU + TOP_H / 2.0f;
         draw_glow(dxp, dyp, 0.54f, 0.48f, 255, 160, 85, 145);
         ui_draw_sc_z("inv_spell_core", dxp, dyp, 0.56f, 0.61f);
-        if (!D.open && !g_shopOpen && fabsf(P.x - bx) < 2.8f && fabsf(P.y - by) < 3.5f) {
+        if (!D.open && !g_shopOpen && !g_menuOpen && g_questBannerT <= 0.0f && fabsf(P.x - bx) < 2.8f && fabsf(P.y - by) < 3.5f) {
             const char *dh = !strcmp(R.id, "room_diving_bell")
                 ? ((g_lang == LANG_ZH) ? "↑ 启动潜钟下潜深渊" : "↑ Descend to Abyss")
                 : ((g_lang == LANG_ZH) ? "↑ 乘潜钟返回深坞" : "↑ Ascend to Deep Docks");
@@ -6281,7 +6297,7 @@ static void draw_top(void) {
             ui_draw_sc("map_pin", nx, ny, 0.85f);
         }
         if (fabsf(P.x - st->x) < 3.0f && fabsf(P.y - NPCS[i].y) < 3.2f &&
-            !D.open && !g_shopOpen && !g_wishWallOpen && !g_menuOpen && !g_bellhomeDeskOpen && !g_tubeOpen && !g_subOpen && !g_pauseOpen) {
+            !D.open && !g_shopOpen && !g_wishWallOpen && !g_menuOpen && !g_bellhomeDeskOpen && !g_tubeOpen && !g_subOpen && !g_pauseOpen && g_questBannerT <= 0.0f) {
             const char *hint = NPCS[i].isShop
                 ? ((g_lang == LANG_ZH) ? "↑ 对话 · [X] 商店" : (g_lang == LANG_ES ? "↑ Hablar · [X] Tienda" : "↑ Talk · [X] Shop"))
                 : ((g_lang == LANG_ZH) ? "↑ 对话" : (g_lang == LANG_ES ? "↑ Hablar" : "↑ Talk"));
@@ -6481,7 +6497,7 @@ static void draw_top(void) {
     }
 
     // Rosaries & Shards auto-hide during exploration (shown on pickup, in SELECT menu, or in Shop)
-    if (g_currencyT > 0 || g_menuOpen || g_shopOpen) {
+    if ((g_currencyT > 0 && !g_wishWallOpen && !g_bellwayOpen && !g_tubeOpen && !g_subOpen && !g_bellhomeDeskOpen) || g_menuOpen || g_shopOpen) {
         char rbuf[16], sbuf[16];
         snprintf(rbuf, sizeof rbuf, "%d", P.rosaries);
         snprintf(sbuf, sizeof sbuf, "%d", P.shards);
@@ -6542,44 +6558,84 @@ static void draw_top(void) {
         zh_draw_centered(cStr, TOP_W - 52.0f, 9.0f, 0.34f, g_courierHp == 1 ? C2D_Color32(255, 110, 110, 255) : C2D_Color32(255, 232, 165, 255));
     }
 
-    // Animated "New Wish / Wish Granted" Ornate HUD Banner (authentic Silksong quest notification!)
+    // Authentic Team Cherry Silksong Floating Ornate Banner (New Objective / New Wish / Wish Granted / Achievement)
     if (g_questBannerT > 0.0f && g_questBannerTitle[0]) {
+        const float DUR = 3.8f;
         float t = g_questBannerT;
-        float a = (t > 3.15f) ? ((3.6f - t) / 0.45f) : (t < 0.55f ? (t / 0.55f) : 1.0f);
+        float elapsed = DUR - t;
+        float a = (elapsed < 0.48f) ? (elapsed / 0.48f) : (t < 0.60f ? (t / 0.60f) : 1.0f);
         if (a < 0.0f) a = 0.0f;
         if (a > 1.0f) a = 1.0f;
-        u8 al = (u8)(a * 248.0f);
-        float yOff = (t > 3.15f) ? (-(1.0f - a) * 26.0f) : 0.0f;
-        float by = 28.0f + yOff;
-        bool isDone = (g_questBannerKind == 2 || g_questBannerKind == 4);
+        /* Smooth cubic ease-out for alpha & horizontal silk fleur unfurl */
+        float ae = a * a * (3.0f - 2.0f * a);
+        float u = (elapsed < 0.58f) ? (elapsed / 0.58f) : 1.0f;
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        float invU = 1.0f - u;
+        float unfurl = 0.22f + 0.78f * (1.0f - invU * invU * invU);
+
+        bool isGoal = (g_questBannerKind == 0);
+        bool isDone = (g_questBannerKind == 2);
         bool isWarn = (g_questBannerKind == 3);
         bool isAch  = (g_questBannerKind == 4);
-        u32 bgC = isAch  ? C2D_Color32(18, 24, 30, (u8)(a * 232.0f))
-                : isDone ? C2D_Color32(26, 20, 12, (u8)(a * 224.0f))
-                : isWarn ? C2D_Color32(34, 10, 14, (u8)(a * 224.0f))
-                         : C2D_Color32(14, 12, 22, (u8)(a * 224.0f));
-        u32 rimC = isAch  ? C2D_Color32(160, 238, 255, al)
-                 : isDone ? C2D_Color32(255, 222, 128, al)
-                 : isWarn ? C2D_Color32(255, 120, 120, al)
-                          : C2D_Color32(236, 220, 192, al);
-        float bx0 = TOP_W * 0.5f - 134.0f;
-        draw_glow(TOP_W * 0.5f, by + 26.0f, 0.865f, 1.35f, isDone ? 255 : (isAch ? 140 : 230), isDone ? 205 : (isAch ? 225 : 210), isDone ? 110 : 245, (u8)(a * 88.0f));
-        C2D_DrawRectSolid(bx0, by, 0.87f, 268.0f, 52.0f, bgC);
-        C2D_DrawRectSolid(bx0, by, 0.875f, 268.0f, 1.5f, rimC);
-        C2D_DrawRectSolid(bx0, by + 50.5f, 0.875f, 268.0f, 1.5f, rimC);
-        C2D_DrawRectSolid(bx0, by, 0.875f, 1.5f, 52.0f, rimC);
-        C2D_DrawRectSolid(bx0 + 266.5f, by, 0.875f, 1.5f, 52.0f, rimC);
-        ui_draw_sc_z("inv_divider", TOP_W * 0.5f, by + 1.0f, 1.24f, 0.88f);
-        ui_draw_sc_z("inv_divider", TOP_W * 0.5f, by + 51.0f, 1.24f, 0.88f);
-        ui_draw_sc_z(isDone ? "tool_ring" : "inv_rosary", bx0 + 20.0f, by + 26.0f, 0.72f, 0.88f);
-        ui_draw_sc_z(isDone ? "tool_ring" : "inv_rosary", bx0 + 248.0f, by + 26.0f, 0.72f, 0.88f);
-        const char *hdr = isAch  ? ((g_lang == LANG_ZH) ? "★ 成 就 解 锁 ★" : "★ ACHIEVEMENT ★")
-                        : isDone ? ((g_lang == LANG_ZH) ? "◆ 祈 愿 达 成 ◆" : "◆ WISH GRANTED ◆")
-                        : isWarn ? ((g_lang == LANG_ZH) ? "× 祈 愿 变 动 ×" : "× WISH UPDATE ×")
-                                 : ((g_lang == LANG_ZH) ? "◆ 新 祈 愿 ◆" : "◆ NEW WISH ◆");
-        zh_draw_centered(hdr, TOP_W * 0.5f, by + 5.0f, 0.36f, rimC);
-        zh_draw_centered(g_questBannerTitle, TOP_W * 0.5f, by + 18.0f, 0.50f, C2D_Color32(255, 250, 238, al));
-        if (g_questBannerSub[0]) zh_draw_centered(g_questBannerSub, TOP_W * 0.5f, by + 35.0f, 0.33f, C2D_Color32(226, 214, 192, al));
+        bool useGoalArt = (isGoal || isAch);
+
+        u8 al = (u8)(ae * 250.0f);
+        float cx = TOP_W * 0.5f;
+        float cy = 84.0f - (1.0f - ae) * 6.0f;
+
+        /* Soft feathered dark atmospheric vignette (NO hard rectangle borders!) */
+        u8 mistA = (u8)(ae * (isDone ? 182.0f : 168.0f));
+        u8 mR = isDone ? 14 : (isAch ? 8 : (isWarn ? 22 : 7));
+        u8 mG = isDone ? 10 : (isAch ? 12 : (isWarn ? 6 : 6));
+        u8 mB = isDone ? 7  : (isAch ? 18 : (isWarn ? 9 : 11));
+        u32 mistMid  = C2D_Color32(mR, mG, mB, mistA);
+        u32 mistZero = C2D_Color32(mR, mG, mB, 0);
+        C2D_DrawRectangle(0.0f, cy - 64.0f, 0.860f, TOP_W, 32.0f, mistZero, mistZero, mistMid, mistMid);
+        C2D_DrawRectSolid(0.0f, cy - 32.0f, 0.860f, TOP_W, 64.0f, mistMid);
+        C2D_DrawRectangle(0.0f, cy + 32.0f, 0.860f, TOP_W, 32.0f, mistMid, mistMid, mistZero, mistZero);
+
+        /* Luminous radial silk aura & official Silksong center crest watermark */
+        u8 gR = isDone ? 255 : (isAch ? 150 : (isWarn ? 245 : (isGoal ? 250 : 236)));
+        u8 gG = isDone ? 206 : (isAch ? 225 : (isWarn ? 105 : (isGoal ? 232 : 226)));
+        u8 gB = isDone ? 112 : (isAch ? 255 : (isWarn ? 115 : (isGoal ? 196 : 210)));
+        draw_glow(cx, cy - 2.0f, 0.864f, 1.55f * unfurl, gR, gG, gB, (u8)(ae * (isDone ? 96.0f : 62.0f)));
+        float embPulse = 1.0f + 0.04f * sinf(g_uiClock * 3.6f);
+        u8 embA = (u8)(ae * (isDone ? 88.0f : (isGoal ? 74.0f : 66.0f)));
+        extra_draw_xy_tint(useGoalArt ? "goal_crest" : "wish_emblem", cx, cy - 2.0f,
+                           1.12f * embPulse, 1.12f * embPulse, 0.868f,
+                           C2D_Color32(gR, gG, gB, embA), useGoalArt ? 0.35f : 0.72f);
+
+        /* Official Team Cherry ornate top & bottom filigree fleurs smoothly unfurling */
+        u32 fleurCol = isAch  ? C2D_Color32(182, 240, 255, al)
+                     : isDone ? C2D_Color32(255, 224, 140, al)
+                     : isWarn ? C2D_Color32(255, 138, 138, al)
+                     : isGoal ? C2D_Color32(252, 242, 220, al)
+                              : C2D_Color32(244, 238, 228, al);
+        float fTintBlend = (isDone || isAch || isWarn) ? 0.78f : 0.35f;
+        extra_draw_xy_tint(useGoalArt ? "goal_fleur_top" : "wish_fleur_top",
+                           cx, cy - 47.0f, 0.90f * unfurl, 0.76f, 0.876f, fleurCol, fTintBlend);
+        extra_draw_xy_tint(useGoalArt ? "goal_fleur_bot" : "wish_fleur_bot",
+                           cx, cy + 44.0f, 0.88f * unfurl, 0.74f, 0.876f, fleurCol, fTintBlend);
+
+        /* Delicate hairline silk divider beneath the title */
+        if (unfurl > 0.35f) {
+            u32 lineC = C2D_Color32(gR, gG, gB, (u8)(ae * 135.0f));
+            float lw = 112.0f * unfurl;
+            C2D_DrawRectSolid(cx - lw, cy + 13.0f, 0.878f, lw * 2.0f, 1.0f, lineC);
+        }
+
+        /* 3-tier calligraphic typography with subtle drop shadow */
+        const char *hdr = isAch  ? ((g_lang == LANG_ZH) ? "成  就  解  锁" : "ACHIEVEMENT UNLOCKED")
+                        : isDone ? ((g_lang == LANG_ZH) ? "祈  愿  达  成" : "WISH GRANTED")
+                        : isWarn ? ((g_lang == LANG_ZH) ? "祈  愿  变  动" : "WISH UPDATED")
+                        : isGoal ? ((g_lang == LANG_ZH) ? "新  目  标"     : "NEW OBJECTIVE")
+                                 : ((g_lang == LANG_ZH) ? "新  祈  愿"     : "WISH PROMISED");
+        u32 titleCol = isDone ? C2D_Color32(255, 246, 214, al) : C2D_Color32(255, 252, 245, al);
+        u32 subCol   = isDone ? C2D_Color32(246, 224, 162, (u8)(ae * 238.0f)) : C2D_Color32(226, 220, 208, (u8)(ae * 230.0f));
+        zh_draw_centered(hdr, cx, cy - 30.0f, 0.35f, fleurCol);
+        zh_draw_centered(g_questBannerTitle, cx, cy - 14.0f, 0.62f, titleCol);
+        if (g_questBannerSub[0]) zh_draw_centered(g_questBannerSub, cx, cy + 18.0f, 0.33f, subCol);
     }
 
     // SELECT overlay: Authentic 5-tab Silksong Menu (Inventory / Crests / Wishes / Map / Journal)
@@ -7041,10 +7097,9 @@ static void draw_top(void) {
     if (g_wishWallOpen) {
         C2D_DrawRectSolid(0, 0, 0.84f, TOP_W, TOP_H, C2D_Color32(10, 8, 12, 240));
         ui_draw_sc("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.48f);
-        extra_draw("shop_header", TOP_W / 2.0f, 14.0f, 0.92f, 0.85f);
         const char *btitle = (g_lang == LANG_ZH) ? WISH_BOARDS[g_wishWallBoard].nameZh : WISH_BOARDS[g_wishWallBoard].nameEn;
-        zh_draw_centered(btitle, TOP_W / 2.0f, 9.0f, 0.54f, C2D_Color32(255, 240, 196, 255));
-        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 32.0f, 1.80f, 0.86f);
+        zh_draw_centered(btitle, TOP_W / 2.0f, 6.0f, 0.50f, C2D_Color32(255, 244, 212, 255));
+        extra_draw_xy_tint("wish_fleur_top", TOP_W / 2.0f, 28.0f, 0.88f, 0.54f, 0.86f, C2D_Color32(255, 238, 196, 230), 0.50f);
         int row = 0;
         for (int qi = 0; qi < NUM_QUESTS; qi++) {
             if (!wishwall_shows_quest(g_wishWallBoard, qi)) continue;
@@ -7965,6 +8020,8 @@ int main(void) {
             g_mossBerries = 3;
             quest_accept(2);
             quest_complete(2);
+        } else if (twEnv && atoi(twEnv) == 3) {
+            quest_accept(0);
         }
         const char *st = getenv("SS_START");
         if (st && *st) {
@@ -8418,8 +8475,13 @@ int main(void) {
                             dialogue_open(mn, "Bonebottom", "BB_CARETAKER_MEET_2");
                         } else if (g_storyDlgStage == 3) {
                             const char *mn = (g_lang == LANG_ZH) ? "教堂侍女" : (g_lang == LANG_ES ? "Cuidadora" : "Chapel Maid");
-                            g_storyDlgStage = 0;
+                            g_storyDlgStage = 4;
                             dialogue_open(mn, "Bonebottom", "BB_CARETAKER_MEET_3");
+                        } else if (g_storyDlgStage == 4) {
+                            g_storyDlgStage = 0;
+                            g_activeNpcIdx = -1;
+                            play_anim("Idle", true);
+                            quest_accept(0); /* Reveal New Objective: The Great Citadel! */
                         }
                     }
                 }

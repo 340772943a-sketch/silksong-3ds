@@ -336,6 +336,31 @@ def main():
     if "mask_upg" in hp_tk:
         extra_items.append(("mask_upg", fit_max(hp_tk["mask_upg"], 64)))
 
+    # Authentic Team Cherry Silksong Quest / Wish / Objective ornate fleurs & crests
+    quest_ui_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/quest_ui.spriteatlas.bundle")
+    for src, dst, md in [
+        ("Quest_Board_top_fleur0006", "wish_fleur_top", 240),
+        ("Quest_Board_bottom_fleur0006", "wish_fleur_bot", 220),
+    ]:
+        if src in quest_ui_sps:
+            extra_items.append((dst, fit_max(quest_ui_sps[src], md)))
+
+    fleur_ui_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/titlefleurs.spriteatlas.bundle")
+    for src, dst, md in [
+        ("Hornet_Title_Fleur_top0010", "goal_fleur_top", 220),
+        ("Hornet_Title_Fleur_bot0013", "goal_fleur_bot", 250),
+    ]:
+        if src in fleur_ui_sps:
+            extra_items.append((dst, fit_max(fleur_ui_sps[src], md)))
+
+    wish_icon_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/wish.spriteatlas.bundle")
+    if "quest_icon_large__0003_gather_glow" in wish_icon_sps:
+        extra_items.append(("wish_emblem", fit_max(wish_icon_sps["quest_icon_large__0003_gather_glow"], 48)))
+
+    mainq_sps = load_bundle_sprites("dataassets_assets_assets/dataassets/questsystem/mainquests.bundle")
+    if "QI_Main_bellshrines" in mainq_sps:
+        extra_items.append(("goal_crest", fit_max(mainq_sps["QI_Main_bellshrines"], 44)))
+
     if len(extra_items) > 1:
         sd_extra = os.path.join(WORK, "romfs", "gfx", "ss_extra_ui.spr")
         write_hksp(sd_extra, extra_items, maxsize=512)

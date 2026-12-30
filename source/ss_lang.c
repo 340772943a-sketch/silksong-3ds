@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#ifdef __3DS__
+#if defined(__3DS__) || defined(__HOST__)
 #include <3ds.h>
 #endif
 
