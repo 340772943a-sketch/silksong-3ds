@@ -7095,25 +7095,36 @@ static void draw_top(void) {
     }
     // Authentic Town Wish Wall Overlay (bonetown / belltown / song_enclave)
     if (g_wishWallOpen) {
-        C2D_DrawRectSolid(0, 0, 0.84f, TOP_W, TOP_H, C2D_Color32(10, 8, 12, 240));
-        ui_draw_sc("inv_bg_glow", TOP_W / 2.0f, TOP_H / 2.0f, 1.48f);
+        C2D_DrawRectSolid(0, 0, 0.835f, TOP_W, TOP_H, C2D_Color32(6, 5, 10, 178));
+        ui_draw_sc_z("inv_bg_glow", TOP_W * 0.5f, TOP_H * 0.5f, 1.48f, 0.838f);
+        /* Official Team Cherry Quest_Board_backing panel body + top/bottom silk fleurs */
+        extra_draw_xy_tint("quest_board_bg", TOP_W * 0.5f, 120.0f, 1.18f, 1.78f, 0.845f, C2D_Color32(255, 255, 255, 242), 0.0f);
+        extra_draw_xy_tint("wish_fleur_top", TOP_W * 0.5f, 18.0f, 1.04f, 0.72f, 0.865f, C2D_Color32(255, 242, 212, 248), 0.35f);
+        extra_draw_xy_tint("wish_fleur_bot", TOP_W * 0.5f, 227.0f, 1.02f, 0.68f, 0.865f, C2D_Color32(255, 242, 212, 248), 0.35f);
         const char *btitle = (g_lang == LANG_ZH) ? WISH_BOARDS[g_wishWallBoard].nameZh : WISH_BOARDS[g_wishWallBoard].nameEn;
-        zh_draw_centered(btitle, TOP_W / 2.0f, 6.0f, 0.50f, C2D_Color32(255, 244, 212, 255));
-        extra_draw_xy_tint("wish_fleur_top", TOP_W / 2.0f, 28.0f, 0.88f, 0.54f, 0.86f, C2D_Color32(255, 238, 196, 230), 0.50f);
+        zh_draw_centered(btitle, TOP_W * 0.5f, 30.0f, 0.46f, C2D_Color32(255, 244, 214, 255));
         int row = 0;
         for (int qi = 0; qi < NUM_QUESTS; qi++) {
             if (!wishwall_shows_quest(g_wishWallBoard, qi)) continue;
-            float ry = 40.0f + row * 24.0f;
+            float ry = 49.0f + row * 21.0f;
             row++;
             bool sel = (qi == g_wishWallSel);
             bool done = (g_questsCompleted & (1u << qi)) != 0;
             bool acc  = (g_questsAccepted & (1u << qi)) != 0;
             bool rdy  = quest_can_turn_in(qi);
             if (sel) {
-                C2D_DrawRectSolid(18.0f, ry - 1.0f, 0.85f, TOP_W - 36.0f, 21.0f, C2D_Color32(94, 34, 44, 200));
-                C2D_DrawRectSolid(18.0f, ry - 1.0f, 0.855f, TOP_W - 36.0f, 1.0f, C2D_Color32(255, 236, 182, 235));
-                extra_draw("shop_cursor", 26.0f, ry + 9.5f, 0.72f, 0.87f);
+                C2D_DrawRectSolid(20.0f, ry - 1.0f, 0.85f, TOP_W - 40.0f, 19.0f, C2D_Color32(94, 34, 44, 200));
+                C2D_DrawRectSolid(20.0f, ry - 1.0f, 0.855f, TOP_W - 40.0f, 1.0f, C2D_Color32(255, 232, 178, 225));
+                C2D_DrawRectSolid(20.0f, ry + 17.0f, 0.855f, TOP_W - 40.0f, 1.0f, C2D_Color32(255, 232, 178, 120));
             }
+            int qk = QUESTS[qi].kind;
+            const char *qIcon = (qk == 2 || qk == 5 || qk == 9) ? "wish_ic_gather"
+                              : (qk == 4 || qk == 7)            ? "wish_ic_hunt"
+                              : (qk == 3 || qk == 6)            ? "wish_ic_donate"
+                              : (qk == 8)                       ? "wish_ic_courier"
+                                                                : "wish_ic_gather";
+            u32 icCol = sel ? C2D_Color32(255, 240, 195, 255) : C2D_Color32(214, 202, 186, 210);
+            extra_draw_xy_tint(qIcon, 36.0f, ry + 8.5f, 0.54f, 0.54f, 0.865f, icCol, sel ? 0.72f : 0.48f);
             const char *st = done ? ((g_lang == LANG_ZH) ? "已达成" : "DONE")
                            : rdy  ? ((g_lang == LANG_ZH) ? "可交付!" : "TURN IN!")
                            : acc  ? ((g_lang == LANG_ZH) ? "进行中" : "ACTIVE")
@@ -7122,23 +7133,40 @@ static void draw_top(void) {
                      : rdy  ? C2D_Color32(255, 232, 118, 255)
                      : acc  ? C2D_Color32(215, 212, 228, 235)
                             : C2D_Color32(255, 210, 155, 250);
-            zh_draw(st, 38.0f, ry + 3.0f, 0.36f, scol);
-            zh_draw(quest_title(qi), 94.0f, ry + 2.0f, 0.42f, sel ? C2D_Color32(255, 252, 240, 255) : C2D_Color32(220, 215, 222, 235));
+            zh_draw(st, 52.0f, ry + 2.0f, 0.34f, scol);
+            zh_draw(quest_title(qi), 104.0f, ry + 1.0f, 0.40f, sel ? C2D_Color32(255, 252, 240, 255) : C2D_Color32(220, 215, 222, 235));
             int cur = quest_progress(qi), goal = QUESTS[qi].goal;
             if (cur > goal) cur = goal;
             char pr[32];
             if (done) snprintf(pr, sizeof pr, "✓");
             else snprintf(pr, sizeof pr, "%d/%d", cur, goal);
-            zh_draw(pr, TOP_W - 60.0f, ry + 3.0f, 0.38f, scol);
+            zh_draw(pr, TOP_W - 62.0f, ry + 2.0f, 0.36f, scol);
         }
-        ui_draw_sc_z("inv_divider", TOP_W / 2.0f, 168.0f, 1.80f, 0.86f);
-        zh_draw_wrapped(quest_desc(g_wishWallSel), 24.0f, 173.0f, TOP_W - 48.0f, 0.36f, 12.5f, C2D_Color32(242, 234, 214, 245));
+        C2D_DrawRectSolid(34.0f, 157.0f, 0.86f, TOP_W - 68.0f, 1.0f, C2D_Color32(220, 205, 175, 130));
+        {
+            int sk = QUESTS[g_wishWallSel].kind;
+            const char *sIcon = (sk == 2 || sk == 5 || sk == 9) ? "wish_ic_gather"
+                              : (sk == 4 || sk == 7)            ? "wish_ic_hunt"
+                              : (sk == 3 || sk == 6)            ? "wish_ic_donate"
+                              : (sk == 8)                       ? "wish_ic_courier"
+                                                                : "wish_ic_gather";
+            draw_glow(44.0f, 176.0f, 0.861f, 0.48f, 255, 224, 156, 70);
+            extra_draw_xy_tint(sIcon, 44.0f, 176.0f, 0.78f, 0.78f, 0.865f, C2D_Color32(255, 242, 202, 250), 0.72f);
+        }
+        {
+            char descBuf[256];
+            snprintf(descBuf, sizeof descBuf, "%s", quest_desc(g_wishWallSel));
+            char *tag = strstr(descBuf, "<page>");
+            if (!tag) tag = strstr(descBuf, "<hpage>");
+            if (tag) *tag = 0;
+            zh_draw_wrapped(descBuf, 68.0f, 162.0f, TOP_W - 96.0f, 0.33f, 11.2f, C2D_Color32(242, 234, 214, 245));
+        }
         char rw[96];
         snprintf(rw, sizeof rw, (g_lang == LANG_ZH) ? "报酬：%s" : "Reward: %s",
                  (g_lang == LANG_ZH) ? QUESTS[g_wishWallSel].rewZh : QUESTS[g_wishWallSel].rewEn);
-        zh_draw_centered(rw, TOP_W / 2.0f, 206.0f, 0.36f, C2D_Color32(255, 228, 152, 250));
+        zh_draw_centered(rw, TOP_W * 0.5f, 192.0f, 0.33f, C2D_Color32(255, 228, 152, 250));
         zh_draw_centered((g_lang == LANG_ZH) ? "↑/↓ 选择 · A 承接/交付祈愿 · B 离开" : "↑/↓ Select · A Accept/Turn In · B Leave",
-                         TOP_W / 2.0f, 223.0f, 0.34f, C2D_Color32(205, 198, 210, 225));
+                         TOP_W * 0.5f, 205.0f, 0.30f, C2D_Color32(205, 198, 210, 220));
     }
     // Hornet's Bellhome Materium & Relic Display Desk Overlay
     if (g_bellhomeDeskOpen) {
@@ -7271,21 +7299,29 @@ static void draw_top(void) {
     if (!g_shopOpen && g_shopMsgT > 0.0f && g_shopMsg[0]) {
         zh_draw_centered(g_shopMsg, TOP_W / 2.0f, 52.0f, 0.54f, C2D_Color32(255, 248, 210, 255));
     }
-    // Authentic Silksong Dialogue Box overlay (multi-page <page>/<hpage> in ZH/EN/ES)
+    // Authentic Team Cherry Silksong Dialogue Box overlay (multi-page <page>/<hpage> in ZH/EN/ES)
     if (D.open && D.cur < D.npages) {
-        float boxH = 84.0f + (g_fontScale > 1.2f ? 14.0f : (g_fontScale > 1.1f ? 6.0f : 0.0f));
-        float boxTop = TOP_H - 12.0f - boxH;
-        C2D_DrawRectSolid(24, boxTop, 0.85f, TOP_W - 48, boxH, C2D_Color32(8, 6, 12, 232));
-        ui_draw_sc("inv_divider", TOP_W / 2.0f, boxTop + 2.0f, 1.55f);
-        ui_draw_sc("inv_divider", TOP_W / 2.0f, TOP_H - 14.0f, 1.55f);
+        float boxH = 86.0f + (g_fontScale > 1.2f ? 14.0f : (g_fontScale > 1.1f ? 6.0f : 0.0f));
+        float boxTop = TOP_H - 14.0f - boxH;
+        float boxCy = boxTop + boxH * 0.5f;
+        /* Soft rounded obsidian panel body + authentic top/bottom dialogue fleurs */
+        extra_draw_xy_tint("quest_board_bg", TOP_W * 0.5f, boxCy, 1.14f, (boxH + 10.0f) / 118.0f, 0.85f, C2D_Color32(16, 14, 22, 232), 0.0f);
+        extra_draw_xy_tint("dlg_fleur_top", TOP_W * 0.5f, boxTop + 1.0f, 1.08f, 0.78f, 0.865f, C2D_Color32(246, 240, 228, 245), 0.25f);
+        extra_draw_xy_tint("dlg_fleur_bot", TOP_W * 0.5f, boxTop + boxH + 1.0f, 1.08f, 0.84f, 0.865f, C2D_Color32(246, 240, 228, 245), 0.25f);
+        if (D.cur + 1 < D.npages) {
+            float bob = 1.6f * sinf(g_uiClock * 6.5f);
+            extra_draw_xy_tint("dlg_arrow", TOP_W * 0.5f, boxTop + boxH + 1.0f + bob, 0.62f, 0.62f, 0.875f, C2D_Color32(255, 248, 232, 250), 0.25f);
+        } else {
+            extra_draw_xy_tint("dlg_stop", TOP_W * 0.5f, boxTop + boxH + 1.0f, 0.62f, 0.62f, 0.875f, C2D_Color32(255, 248, 232, 245), 0.25f);
+        }
         const char *spk = D.isHornet[D.cur] ?
             (g_lang == LANG_ZH ? "大黄蜂" : "Hornet") : D.speaker;
-        zh_draw(spk, 38, boxTop + 6.0f, 0.56f, D.isHornet[D.cur] ? C2D_Color32(245, 165, 165, 255) : C2D_Color32(245, 230, 195, 255));
-        zh_draw_wrapped(D.pages[D.cur], 38, boxTop + 26.0f, TOP_W - 76, 0.48f, 15.0f, C2D_Color32(245, 245, 248, 255));
+        zh_draw(spk, 38.0f, boxTop + 11.0f, 0.50f, D.isHornet[D.cur] ? C2D_Color32(245, 168, 168, 255) : C2D_Color32(245, 232, 198, 255));
+        zh_draw_wrapped(D.pages[D.cur], 38.0f, boxTop + 29.0f, TOP_W - 76.0f, 0.45f, 14.5f, C2D_Color32(246, 246, 248, 255));
         char pg[48];
-        if (g_dlgHasShop) snprintf(pg, sizeof pg, "%d/%d [A]继续 [X]商店", D.cur + 1, D.npages);
-        else snprintf(pg, sizeof pg, "%d/%d [A]", D.cur + 1, D.npages);
-        zh_draw(pg, TOP_W - (g_dlgHasShop ? 148 : 86), TOP_H - 28, 0.42f, C2D_Color32(215, 205, 185, 230));
+        if (g_dlgHasShop) snprintf(pg, sizeof pg, "%s", (g_lang == LANG_ZH) ? "[X] 商店" : "[X] Shop");
+        else snprintf(pg, sizeof pg, "%d/%d", D.cur + 1, D.npages);
+        zh_draw(pg, TOP_W - (g_dlgHasShop ? 88.0f : 66.0f), boxTop + boxH - 16.0f, 0.34f, C2D_Color32(215, 205, 185, 225));
     }
 
     /* Opening diegetic control tutorial in tut_01 (official Prompts/MainMenu strings in ZH/EN/ES)

@@ -341,6 +341,7 @@ def main():
     for src, dst, md in [
         ("Quest_Board_top_fleur0006", "wish_fleur_top", 240),
         ("Quest_Board_bottom_fleur0006", "wish_fleur_bot", 220),
+        ("Quest_Board_backing", "quest_board_bg", 320),
     ]:
         if src in quest_ui_sps:
             extra_items.append((dst, fit_max(quest_ui_sps[src], md)))
@@ -356,6 +357,29 @@ def main():
     wish_icon_sps = load_bundle_sprites("atlases_assets_assets/sprites/_atlases/wish.spriteatlas.bundle")
     if "quest_icon_large__0003_gather_glow" in wish_icon_sps:
         extra_items.append(("wish_emblem", fit_max(wish_icon_sps["quest_icon_large__0003_gather_glow"], 48)))
+    for src, dst, md in [
+        ("quest_icon_large__0008_gather", "wish_ic_gather", 34),
+        ("quest_icon_large__0009_hunt", "wish_ic_hunt", 34),
+        ("quest_icon_large__0005_donate", "wish_ic_donate", 34),
+        ("quest_icon_large_0006_courier", "wish_ic_courier", 34),
+    ]:
+        if src in wish_icon_sps:
+            extra_items.append((dst, fit_max(wish_icon_sps[src], md)))
+
+    dlg_tk = crop_tk2d_from_bundle("hud_assets_all.bundle", {
+        "dialogue_fleur_top0008": "dlg_fleur_top",
+        "dialogue_fleur_bottom0008": "dlg_fleur_bot",
+        "arrow_down0005": "dlg_arrow",
+        "fullstop0003": "dlg_stop",
+    })
+    for dst, md in [
+        ("dlg_fleur_top", 300),
+        ("dlg_fleur_bot", 220),
+        ("dlg_arrow", 22),
+        ("dlg_stop", 20),
+    ]:
+        if dst in dlg_tk:
+            extra_items.append((dst, fit_max(dlg_tk[dst], md)))
 
     mainq_sps = load_bundle_sprites("dataassets_assets_assets/dataassets/questsystem/mainquests.bundle")
     if "QI_Main_bellshrines" in mainq_sps:
