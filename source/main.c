@@ -513,6 +513,8 @@ static float g_faintT = 0.0f;     /* >0: bonetown collapse -> fade -> Chapel Mai
 static int   g_storyDlgStage = 0; /* 1..3 chains BB_CARETAKER_MEET_1..3 */
 static u32   g_mapsOwnedMask = 0; /* bit i = owns map for region id i (0..15) */
 static float g_bugCryCd = 0.0f;   /* cooldown between ambient bug aggro/attack cries */
+static float g_hornetVoiceCd = 0.0f; /* cooldown between Hornet iconic battle cries */
+static int   g_hornetVoiceIdx = 0;
 
 /* Authentic Silksong Quests / Wishes, Economy, & Bellhome State */
 static u32   g_questsAccepted  = 0; /* bitmask of accepted quests (0..11) */
@@ -1239,7 +1241,7 @@ static bool layer_ensure_tile(Room *r, Layer *L, int idx) {
         return true;
     }
     // Smoother per-frame CPU zlib decompression budget (pre-warmed on room entry!)
-    int tileBudget = (g_fadeT > 0.05f) ? 6 : 4;
+    int tileBudget = (g_fadeT > 0.05f) ? 8 : 6;
     if (g_tilesDecodedThisFrame >= tileBudget) return false;
     while (g_loadedTiles >= MAX_LOADED_TILES) {
         if (!room_evict_lru_tile(r)) break;
@@ -2018,11 +2020,11 @@ static void enter_room_gate(const char *id, const char *entryGate) {
     P.x = sx; P.y = sy + 0.2f; P.facing = newFacing;
     // Universal safe gate-entry nudge: never spawn Hornet inside solid rock (e.g. bellway_03/04 fastTravel doors)
     if (hit_box(P.x, P.y + 0.80f, 0.35f, 0.75f)) {
-        static const int DY_OFFS[] = { 0, 1, 2, -1 };
-        static const int DX_OFFS[] = { 0, 1, -1, 2, -2, 3, -3 };
+        static const int DY_OFFS[] = { 0, 1, 2, 3, -1, 4 };
+        static const int DX_OFFS[] = { 0, 1, -1, 2, -2, 3, -3, 4, -4 };
         bool nudged = false;
-        for (int yi = 0; yi < 4 && !nudged; yi++) {
-            for (int xi = 0; xi < 7 && !nudged; xi++) {
+        for (int yi = 0; yi < 6 && !nudged; yi++) {
+            for (int xi = 0; xi < 9 && !nudged; xi++) {
                 float tx = sx + (float)DX_OFFS[xi];
                 float ty = sy + 0.2f + (float)DY_OFFS[yi];
                 if (tx >= 1.0f && tx <= (float)R.w - 1.0f && ty >= 1.0f && ty <= (float)R.h - 2.0f &&
@@ -2112,7 +2114,7 @@ static void enter_room_gate(const char *id, const char *entryGate) {
     memset(g_eshots, 0, sizeof g_eshots);
     g_bossMoveCycle = 0;
     spawn_enemies_for_room(id);
-    room_prewarm_viewport(&R, camx, camy, 44);
+    room_prewarm_viewport(&R, camx, camy, 80);
     play_room_bgm(id);
     play_room_atmos(id);
     quests_on_enter_room(id);
@@ -2128,11 +2130,11 @@ static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     trigger_area_banner(id);
     P.x = sx; P.y = sy + 0.3f;
     if (hit_box(P.x, P.y + 0.80f, 0.35f, 0.75f)) {
-        static const int DY_OFFS[] = { 0, 1, 2, -1 };
-        static const int DX_OFFS[] = { 0, 1, -1, 2, -2, 3, -3 };
+        static const int DY_OFFS[] = { 0, 1, 2, 3, -1, 4 };
+        static const int DX_OFFS[] = { 0, 1, -1, 2, -2, 3, -3, 4, -4 };
         bool nudged = false;
-        for (int yi = 0; yi < 4 && !nudged; yi++) {
-            for (int xi = 0; xi < 7 && !nudged; xi++) {
+        for (int yi = 0; yi < 6 && !nudged; yi++) {
+            for (int xi = 0; xi < 9 && !nudged; xi++) {
                 float tx = sx + (float)DX_OFFS[xi];
                 float ty = sy + 0.3f + (float)DY_OFFS[yi];
                 if (tx >= 1.0f && tx <= (float)R.w - 1.0f && ty >= 1.0f && ty <= (float)R.h - 2.0f &&
@@ -2162,7 +2164,7 @@ static void enter_room(const char *id, float sx, float sy, bool useSpawn) {
     memset(g_eshots, 0, sizeof g_eshots);
     g_bossMoveCycle = 0;
     spawn_enemies_for_room(id);
-    room_prewarm_viewport(&R, camx, camy, 44);
+    room_prewarm_viewport(&R, camx, camy, 80);
     play_room_bgm(id);
     play_room_atmos(id);
     quests_on_enter_room(id);
@@ -3242,7 +3244,8 @@ static int shop_step_visible(int cur, int dir) {
 static const char *npc_voice_for_speaker(const char *speaker, int pageIdx) {
     int h = 0;
     if (speaker) { for (const unsigned char *s = (const unsigned char *)speaker; *s; s++) h += *s; }
-    int v = ((pageIdx >= 0 ? pageIdx : 0) + h) % 3;
+    int v3 = ((pageIdx >= 0 ? pageIdx : 0) + h) % 3;
+    int v2 = ((pageIdx >= 0 ? pageIdx : 0) + h) & 1;
     static const char *const V_PEBB[3]   = { "v_pebb_0",   "v_pebb_1",   "v_pebb_2" };
     static const char *const V_CM[3]     = { "v_cm_0",     "v_cm_1",     "v_cm_2" };
     static const char *const V_SHAKRA[3] = { "v_shakra_0", "v_shakra_1", "v_shakra_2" };
@@ -3251,15 +3254,70 @@ static const char *npc_voice_for_speaker(const char *speaker, int pageIdx) {
     static const char *const V_BELL[3]   = { "v_bell_0",   "v_bell_1",   "v_bell_2" };
     static const char *const V_HERM[3]   = { "v_herm_0",   "v_herm_1",   "v_herm_2" };
     static const char *const V_FORGE[3]  = { "v_forge_0",  "v_forge_1",  "v_forge_2" };
-    if (!speaker) return V_PILG[v];
-    if (strstr(speaker, "佩布") || strstr(speaker, "Pebb") || strstr(speaker, "修补匠") || strstr(speaker, "Fixer") || strstr(speaker, "普林尼") || strstr(speaker, "Plinney")) return V_PEBB[v];
-    if (strstr(speaker, "侍女") || strstr(speaker, "谢尔玛") || strstr(speaker, "Maid") || strstr(speaker, "Sherma") || strstr(speaker, "Cuidadora")) return V_CM[v];
-    if (strstr(speaker, "沙克拉") || strstr(speaker, "Shakra")) return V_SHAKRA[v];
-    if (strstr(speaker, "苔藓") || strstr(speaker, "德鲁伊") || strstr(speaker, "Druid") || strstr(speaker, "海湾") || strstr(speaker, "Bay Shop")) return V_DRUID[v];
-    if (strstr(speaker, "锻造") || strstr(speaker, "Forge")) return V_FORGE[v];
-    if (strstr(speaker, "钟心") || strstr(speaker, "Belltown") || strstr(speaker, "迎宾") || strstr(speaker, "Greeter")) return V_BELL[v];
-    if (strstr(speaker, "隐士") || strstr(speaker, "Hermit") || strstr(speaker, "遗物") || strstr(speaker, "Relic")) return V_HERM[v];
-    return V_PILG[v];
+    static const char *const V_SHERMA[3] = { "v_sherma_0", "v_sherma_1", "v_sherma_2" };
+    static const char *const V_PLIN[3]   = { "v_plin_0",   "v_plin_1",   "v_plin_2" };
+    static const char *const V_PAVO[2]   = { "v_pavo_0",   "v_pavo_1" };
+    static const char *const V_VAULT[3]  = { "v_vault_0",  "v_vault_1",  "v_vault_2" };
+    static const char *const V_BAY[3]    = { "v_bay_0",    "v_bay_1",    "v_bay_2" };
+    static const char *const V_YARN[3]   = { "v_yarn_0",   "v_yarn_1",   "v_yarn_2" };
+    static const char *const V_SEAM[3]   = { "v_seam_0",   "v_seam_1",   "v_seam_2" };
+    static const char *const V_ARCH[3]   = { "v_arch_0",   "v_arch_1",   "v_arch_2" };
+    static const char *const V_HUNT[3]   = { "v_hunt_0",   "v_hunt_1",   "v_hunt_2" };
+    static const char *const V_PINS[2]   = { "v_pins_0",   "v_pins_1" };
+    static const char *const V_FLEA[3]   = { "v_flea_0",   "v_flea_1",   "v_flea_2" };
+    static const char *const V_BALLOW[3] = { "v_ballow_0", "v_ballow_1", "v_ballow_2" };
+    static const char *const V_NUU[2]    = { "v_nuu_0",    "v_nuu_1" };
+    if (!speaker) return V_PILG[v3];
+    if (strstr(speaker, "谢尔玛") || strstr(speaker, "Sherma")) return V_SHERMA[v3];
+    if (strstr(speaker, "侍女") || strstr(speaker, "Maid") || strstr(speaker, "Cuidadora")) return V_CM[v3];
+    if (strstr(speaker, "普林尼") || strstr(speaker, "Plinney")) return V_PLIN[v3];
+    if (strstr(speaker, "帕沃") || strstr(speaker, "Pavo") || strstr(speaker, "迎宾") || strstr(speaker, "Greeter")) return V_PAVO[v2];
+    if (strstr(speaker, "守密人") || strstr(speaker, "Vault") || strstr(speaker, "Librar")) return V_VAULT[v3];
+    if (strstr(speaker, "船虫") || strstr(speaker, "Boat") || strstr(speaker, "海湾") || strstr(speaker, "Bay")) return V_BAY[v3];
+    if (strstr(speaker, "雅纳碧") || strstr(speaker, "Yarnaby") || strstr(speaker, "医生")) return V_YARN[v3];
+    if (strstr(speaker, "裁缝") || strstr(speaker, "Seamstress")) return V_SEAM[v3];
+    if (strstr(speaker, "建筑师") || strstr(speaker, "Architect") || strstr(speaker, "管理员") || strstr(speaker, "Admin")) return V_ARCH[v3];
+    if (strstr(speaker, "女猎手") || strstr(speaker, "Huntress")) return V_HUNT[v3];
+    if (strstr(speaker, "针艺") || strstr(speaker, "Pinstress")) return V_PINS[v2];
+    if (strstr(speaker, "穆什卡") || strstr(speaker, "Mooshka") || strstr(speaker, "跳蚤") || strstr(speaker, "Caravan")) return V_FLEA[v3];
+    if (strstr(speaker, "巴洛") || strstr(speaker, "Ballow")) return V_BALLOW[v3];
+    if (strstr(speaker, "努努") || strstr(speaker, "Nuu")) return V_NUU[v2];
+    if (strstr(speaker, "佩布") || strstr(speaker, "Pebb") || strstr(speaker, "修补匠") || strstr(speaker, "Fixer")) return V_PEBB[v3];
+    if (strstr(speaker, "沙克拉") || strstr(speaker, "Shakra")) return V_SHAKRA[v3];
+    if (strstr(speaker, "苔藓") || strstr(speaker, "德鲁伊") || strstr(speaker, "Druid") || strstr(speaker, "蘑菇") || strstr(speaker, "Mushroom")) return V_DRUID[v3];
+    if (strstr(speaker, "熔炉") || strstr(speaker, "锻造") || strstr(speaker, "Forge")) return V_FORGE[v3];
+    if (strstr(speaker, "弗雷") || strstr(speaker, "Frey") || strstr(speaker, "钟心") || strstr(speaker, "Belltown")) return V_BELL[v3];
+    if (strstr(speaker, "隐士") || strstr(speaker, "Hermit") || strstr(speaker, "遗物") || strstr(speaker, "Relic") || strstr(speaker, "面具") || strstr(speaker, "Mask")) return V_HERM[v3];
+    return V_PILG[v3];
+}
+
+static void hornet_battle_cry(bool force) {
+    static const char *const H_ATK[8] = {
+        "h_atk_0", "h_atk_1", "h_atk_2", "h_atk_3",
+        "h_atk_4", "h_atk_5", "h_atk_6", "h_atk_7"
+    };
+    if (!force && g_hornetVoiceCd > 0.0f) return;
+    ss_audio_sfx(H_ATK[(g_hornetVoiceIdx++) & 7]);
+    g_hornetVoiceCd = force ? 0.65f : 1.15f;
+}
+
+static void hornet_hurt_cry(void) {
+    static const char *const H_HURT[3] = { "h_hurt_0", "h_hurt_1", "h_hurt_2" };
+    ss_audio_sfx(H_HURT[(g_hornetVoiceIdx++) % 3]);
+    g_hornetVoiceCd = 0.60f;
+}
+
+static const char *bug_cry_for_enemy(const Enemy *e, int idx) {
+    const char *n = e ? e->name : "";
+    if (strstr(n, "Cog") || strstr(n, "Clock") || strstr(n, "Architect")) return "bug_cry3";
+    if (strstr(n, "Buzzer") || strstr(n, "Wasp") || strstr(n, "Spitter")) return "bug_cry4";
+    if (strstr(n, "Hunter") || strstr(n, "Ant") || strstr(n, "Skarr")) return (idx & 1) ? "bug_cry5" : "bug_cry2";
+    if (strstr(n, "Moss") || strstr(n, "Flutter") || strstr(n, "Moth") || strstr(n, "Clover")) return "bug_cry7";
+    if (strstr(n, "Roller") || strstr(n, "Thumper") || strstr(n, "Goomba") || strstr(n, "Brawler")) return "bug_cry8";
+    if (strstr(n, "Shell") || strstr(n, "Swamp") || strstr(n, "Wisp") || strstr(n, "Mite") || strstr(n, "Dust")) return "bug_cry9";
+    if (strstr(n, "Song") || strstr(n, "Vault") || strstr(n, "Choir") || strstr(n, "Library") || strstr(n, "Under")) return "bug_cry10";
+    if (e && e->kind == EK_FLY) return (idx & 1) ? "bug_cry6" : "bug_cry3";
+    return (idx & 1) ? "bug_cry2" : "bug_cry1";
 }
 
 static void update_npcs(float dt) {
@@ -3657,6 +3715,8 @@ static void cast_silk_skill(void) {
     HMET.silkSkillsCast++;
 #endif
     ss_audio_sfx("dash");
+    if (sk == 1 || sk == 4) ss_audio_sfx("h_yell");
+    else hornet_battle_cry(true);
     if (sk == 0) {
         /* Silkspear: fast piercing horizontal needle (15 base dmg) */
         int dmg = (int)roundf(15.0f * sm);
@@ -3858,8 +3918,8 @@ static void update_enemies(float dt) {
             /* Authentic Silksong Flying AI: AI_FLY_DRILL (Mossmir) / AI_FLY_SHOOT (Ranged) / AI_FLY_SWOOP (Swooper) */
             if (dist < 13.5f) {
                 if (!e->aggro && g_bugCryCd <= 0.0f) {
-                    ss_audio_sfx((i & 1) ? "bug_cry2" : "bug_cry1");
-                    g_bugCryCd = 1.4f;
+                    ss_audio_sfx(bug_cry_for_enemy(e, i));
+                    g_bugCryCd = 1.2f;
                 }
                 e->aggro = true;
             }
@@ -4116,6 +4176,13 @@ static void update_enemies(float dt) {
                 }
             }
             if (e->facing != oldF) { e->turnT = 0.25f; e->animT = 0; }
+            if (dist < 9.5f && !e->aggro && g_bugCryCd <= 0.0f) {
+                e->aggro = true;
+                ss_audio_sfx(bug_cry_for_enemy(e, i));
+                g_bugCryCd = 1.25f;
+            } else if (dist > 16.0f) {
+                e->aggro = false;
+            }
             if (fabsf(e->vx) > 0.05f) {
                 float nx = e->x + e->vx * dt;
                 int aheadX = (int)floorf(nx + (e->vx >= 0 ? 0.55f : -0.55f));
@@ -4354,6 +4421,7 @@ static void update_enemies(float dt) {
             g_hitstopT = 0.08f;
             g_shakeT = 0.20f;
             ss_audio_sfx("hurt");
+            hornet_hurt_cry();
             if (P.hp <= 0) {
                 P.dying = true; P.deathT = 1.15f;
                 P.vx = 0; P.vy = 0;
@@ -4385,6 +4453,7 @@ static void update_enemies(float dt) {
         if (!P.dying && P.invulnT <= 0 && fabsf(s->x - P.x) < 0.85f && fabsf(s->y - (P.y + 0.9f)) < 1.0f) {
             P.hp--; P.invulnT = 1.25f; P.bindT = 0; g_shakeT = 0.18f;
             ss_audio_sfx("hurt");
+            hornet_hurt_cry();
             if (P.hp <= 0) { P.hp = 0; P.dying = true; P.deathT = 1.1f; }
             s->active = false;
             burst_parts(s->x, s->y, 8, 6.0f, 0.30f, 2.2f, 6.0f, 255, 175, 110);
@@ -4591,6 +4660,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         vfx_spawn("dash_", 3, P.x, P.y + 0.9f, 0.24f, 0.72f, 1.12f, P.facing < 0, true);
         vfx_spawn("dust_puff", 1, P.x, P.y + 0.2f, 0.30f, 0.55f, 1.05f, false, false);
         ss_audio_sfx("dash");
+        if (g_hornetVoiceCd <= 0.0f && ((g_hornetVoiceIdx & 3) == 0)) hornet_battle_cry(false);
 #ifdef __HOST__
         HMET.dashes++;
 #endif
@@ -4609,6 +4679,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             vfx_spawn("wings_", 4, P.x, P.y + 0.6f, 0.38f, 0.90f, 1.45f, false, true);
             vfx_spawn("sjump_", 3, P.x, P.y + 1.0f, 0.42f, 0.85f, 1.55f, false, true);
             ss_audio_sfx("jump");
+            hornet_battle_cry(true);
             burst_parts(P.x, P.y + 0.2f, 16, 7.0f, 0.40f, 2.8f, 4.0f, 255, 250, 240);
 #ifdef __HOST__
             HMET.superJumps++;
@@ -4630,6 +4701,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
             play_anim("Dash", true);
             vfx_spawn("flash_", 3, P.x + P.facing * 1.2f, P.y + 1.0f, 0.24f, 0.80f, 1.25f, P.facing < 0, true);
             ss_audio_sfx("dash");
+            hornet_battle_cry(true);
 #ifdef __HOST__
             HMET.harpoonDashes++;
 #endif
@@ -4657,6 +4729,8 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
         else if (downHeld && !P.onGround) play_anim("DownSpike", true);
         else play_anim((P.swingId & 1) ? "Slash" : "SlashAlt", true);
         ss_audio_sfx("slash");
+        if (triggerChargeRelease) hornet_battle_cry(true);
+        else if ((P.swingId % 3) == 0) hornet_battle_cry(false);
 #ifdef __HOST__
         HMET.slashes++;
         if (triggerChargeRelease) HMET.chargeSlashes++;
@@ -4729,7 +4803,7 @@ static void player_step_50hz(float move, bool jumpHeld, bool jumpPressed, bool d
                         spawn_wave_fx(m->x, m->y + 0.4f, 1.4f);
                         for (int k = 0; k < 5; k++)
                             spawn_drop_val(0, m->x, m->y + 0.4f, (k - 2) * 2.8f, 8.5f + (k & 1) * 2.5f, 5);
-                        ss_audio_sfx("bind");
+                        ss_audio_sfx("v_flea_0");
                         char fsub[48]; snprintf(fsub, sizeof fsub, "%d · +25", g_fleasRescued);
                         show_col_msg("flea_0",
                             (g_lang == LANG_ZH) ? "解救了迷路跳蚤" : (g_lang == LANG_ES ? "Pulga rescatada" : "Lost Flea Rescued"),
@@ -8163,6 +8237,7 @@ int main(void) {
             if (g_actCardT > 0) { g_actCardT -= dt; if (g_actCardT < 0) g_actCardT = 0; }
             if (g_questBannerT > 0) { g_questBannerT -= dt; if (g_questBannerT < 0) g_questBannerT = 0; }
             if (g_bugCryCd > 0) { g_bugCryCd -= dt; if (g_bugCryCd < 0) g_bugCryCd = 0; }
+            if (g_hornetVoiceCd > 0) { g_hornetVoiceCd -= dt; if (g_hornetVoiceCd < 0) g_hornetVoiceCd = 0; }
             /* Bellhome Spa gentle Silk regeneration inside belltown_room_spare */
             if (!strcmp(R.id, "belltown_room_spare") && (g_bellhomeMask & (1u << 3)) && fabsf(P.x - 22.0f) < 2.8f) {
                 g_spaTickT += dt;
@@ -8254,7 +8329,7 @@ int main(void) {
                 if (down & KEY_A) {
                     if (g_bellwayMask & (1u << g_bellwaySel)) {
                         g_bellwayOpen = false;
-                        ss_audio_sfx("bind");
+                        ss_audio_sfx("h_bell");
                         enter_room_gate(BELLWAYS[g_bellwaySel].room, NULL);
                     }
                 }
@@ -8272,8 +8347,10 @@ int main(void) {
                 } else if (down & (KEY_A | KEY_B)) {
                     D.cur++;
                     if (D.cur < D.npages) {
-                        if (D.isHornet[D.cur]) ss_audio_sfx((D.cur & 1) ? "v_hornet_1" : "v_hornet_0");
-                        else {
+                        if (D.isHornet[D.cur]) {
+                            static const char *const VH[5] = { "v_hornet_0", "v_hornet_1", "v_hornet_2", "v_hornet_3", "v_hornet_4" };
+                            ss_audio_sfx(VH[D.cur % 5]);
+                        } else {
                             const char *v = npc_voice_for_speaker(D.speaker, D.cur);
                             if (v) ss_audio_sfx(v);
                         }
@@ -8740,6 +8817,13 @@ int main(void) {
                         u32 kSkill = g_binds[ACT_SKILL];
                         u32 kAbil  = g_binds[ACT_ABILITY];
                         u32 kTool  = g_binds[ACT_TOOL];
+                        if ((down & KEY_ZR) && !(held & KEY_ZL) && !P.dying && P.bindT <= 0 && g_hornetVoiceCd <= 0.0f) {
+                            /* Iconic Hornet Taunt ("GARAMA!") on ZR button */
+                            ss_audio_sfx("h_taunt");
+                            g_hornetVoiceCd = 0.85f;
+                            vfx_spawn("rping_", 3, P.x, P.y + 1.1f, 0.42f, 0.80f, 1.35f, false, true);
+                            burst_parts(P.x, P.y + 1.1f, 10, 5.5f, 0.35f, 2.4f, -1.0f, 255, 245, 235);
+                        }
                         if ((down & kBind) && P.hasBind && !P.dying && P.bindT <= 0 && P.bindCd <= 0 && P.silk >= PD_INIT_BIND_SILK_COST && P.hp < P.maxHp) {
                             P.bindT = 0.95f; P.vx = 0; P.vy = 0;
                             play_anim("BindCharge Ground", true);

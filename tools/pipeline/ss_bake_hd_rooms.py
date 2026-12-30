@@ -20,7 +20,9 @@ HD_ROOMS_DIR = os.path.join(WORK, "romfs_hd", "rooms")
 CATALOG      = os.path.join(WORK, "world_catalog.json")
 SKIP_KW = ('sceneborder', 'feathered edge', 'black_fader', 'black_solid',
            'remasker', 'soft_masker', 'water_fog', 'fader', 'vignette',
-           'msk_', 'temp fog', 'haze2')
+           'msk_', 'temp fog', 'haze2', 'haze5', 'dust masked', 'secret mask',
+           'mask_beam', 'peak_fog', 'understore_fog', 'fog (', 'blur_plane')
+EXACT_SKIP_NAMES = {'fog', 'bg', 'mg', 'fg', 'dust masked'}
 NPC_SKIP_RE = re.compile(
     r'(?:^|[/ _-])(?:npc|npcs|mr[_ ]mushroom[_ ]npc|mr_mushroom_ambient|shakra|sherma|garmond|fleamaster|fleamember|shopkeeper|shopkeep|battle[_ ]gate|mossbone[_ ]mother|lace[_ ]boss|silk[_ ]boss|black[_ ]thread[_ ]world|lace[_ ]meet|lost[_ ]lace[_ ]boss)(?:$|[/ _\-(0-9])',
     re.I
@@ -147,7 +149,7 @@ def bake_one_room_hd(scene_id, cache):
         if not d.get("m_Enabled", 1): continue
         go_id = d["m_GameObject"]["m_PathID"]
         gn = go_name.get(go_id, "").lower()
-        if any(k in gn for k in SKIP_KW): continue
+        if gn in EXACT_SKIP_NAMES or any(k in gn for k in SKIP_KW): continue
         if not is_go_active(go_id): continue
         go_path = get_go_path(go_id)
         if NPC_SKIP_RE.search(go_path) or COLLECT_SKIP_RE.search(go_path): continue
@@ -157,6 +159,12 @@ def bake_one_room_hd(scene_id, cache):
         if abs(sx) < 1e-4 or abs(sy) < 1e-4: continue
         col = d.get("m_Color", {"r": 1, "g": 1, "b": 1, "a": 1})
         if col["a"] <= 0.02: continue
+        # Skip giant pure-black or giant flat foreground occluder slabs (e.g. diving_bell_interior__0000_1 sc=117x31, bone_28 sc=79x53)
+        if (abs(sx) >= 18.0 or abs(sy) >= 18.0) and (
+            (col["r"] <= 0.03 and col["g"] <= 0.03 and col["b"] <= 0.03) or
+            (wz < 0.0 and (abs(sx) >= 22.0 or abs(sy) >= 22.0))
+        ):
+            continue
         sprites.append((wz, int(d.get("m_SortingLayerID", 0)), int(d.get("m_SortingOrder", 0)),
                         wx, wy, sx, sy, rot, bool(d.get("m_FlipX", 0)), bool(d.get("m_FlipY", 0)),
                         col, sp_info, gn))

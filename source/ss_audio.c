@@ -16,7 +16,7 @@
 #define ATMOS_SAMPLES 2048
 #define SFX_CH0      2
 #define SFX_CHN      8
-#define MAX_SFX      48
+#define MAX_SFX      96
 
 typedef struct {
     char name[16];
@@ -135,34 +135,33 @@ void ss_audio_init(void) {
     load_sfx("act_card2",  "romfs:/audio/ui_titlecard_pt_2.pcm");
     load_sfx("needolin",   "romfs:/audio/needolin.pcm");
     load_sfx("pickup",     "romfs:/audio/pickup.pcm");
+    /* 10 Species-specific Bug / Enemy Cries */
     load_sfx("bug_cry1",   "romfs:/audio/bug_cry1.pcm");
     load_sfx("bug_cry2",   "romfs:/audio/bug_cry2.pcm");
-    load_sfx("v_pebb_0",   "romfs:/audio/v_pebb_0.pcm");
-    load_sfx("v_pebb_1",   "romfs:/audio/v_pebb_1.pcm");
-    load_sfx("v_pebb_2",   "romfs:/audio/v_pebb_2.pcm");
-    load_sfx("v_cm_0",     "romfs:/audio/v_cm_0.pcm");
-    load_sfx("v_cm_1",     "romfs:/audio/v_cm_1.pcm");
-    load_sfx("v_cm_2",     "romfs:/audio/v_cm_2.pcm");
-    load_sfx("v_shakra_0", "romfs:/audio/v_shakra_0.pcm");
-    load_sfx("v_shakra_1", "romfs:/audio/v_shakra_1.pcm");
-    load_sfx("v_shakra_2", "romfs:/audio/v_shakra_2.pcm");
-    load_sfx("v_pilg_0",   "romfs:/audio/v_pilg_0.pcm");
-    load_sfx("v_pilg_1",   "romfs:/audio/v_pilg_1.pcm");
-    load_sfx("v_pilg_2",   "romfs:/audio/v_pilg_2.pcm");
-    load_sfx("v_druid_0",  "romfs:/audio/v_druid_0.pcm");
-    load_sfx("v_druid_1",  "romfs:/audio/v_druid_1.pcm");
-    load_sfx("v_druid_2",  "romfs:/audio/v_druid_2.pcm");
-    load_sfx("v_bell_0",   "romfs:/audio/v_bell_0.pcm");
-    load_sfx("v_bell_1",   "romfs:/audio/v_bell_1.pcm");
-    load_sfx("v_bell_2",   "romfs:/audio/v_bell_2.pcm");
-    load_sfx("v_herm_0",   "romfs:/audio/v_herm_0.pcm");
-    load_sfx("v_herm_1",   "romfs:/audio/v_herm_1.pcm");
-    load_sfx("v_herm_2",   "romfs:/audio/v_herm_2.pcm");
-    load_sfx("v_forge_0",  "romfs:/audio/v_forge_0.pcm");
-    load_sfx("v_forge_1",  "romfs:/audio/v_forge_1.pcm");
-    load_sfx("v_forge_2",  "romfs:/audio/v_forge_2.pcm");
-    load_sfx("v_hornet_0", "romfs:/audio/v_hornet_0.pcm");
-    load_sfx("v_hornet_1", "romfs:/audio/v_hornet_1.pcm");
+    load_sfx("bug_cry3",   "romfs:/audio/bug_cry3.pcm");
+    load_sfx("bug_cry4",   "romfs:/audio/bug_cry4.pcm");
+    load_sfx("bug_cry5",   "romfs:/audio/bug_cry5.pcm");
+    load_sfx("bug_cry6",   "romfs:/audio/bug_cry6.pcm");
+    load_sfx("bug_cry7",   "romfs:/audio/bug_cry7.pcm");
+    load_sfx("bug_cry8",   "romfs:/audio/bug_cry8.pcm");
+    load_sfx("bug_cry9",   "romfs:/audio/bug_cry9.pcm");
+    load_sfx("bug_cry10",  "romfs:/audio/bug_cry10.pcm");
+    /* Hornet Iconic Battle Cries, Taunt ("GARAMA!"), Bell Call, & Hurt Grunts */
+    load_sfx("h_atk_0",    "romfs:/audio/h_atk_0.pcm");
+    load_sfx("h_atk_1",    "romfs:/audio/h_atk_1.pcm");
+    load_sfx("h_atk_2",    "romfs:/audio/h_atk_2.pcm");
+    load_sfx("h_atk_3",    "romfs:/audio/h_atk_3.pcm");
+    load_sfx("h_atk_4",    "romfs:/audio/h_atk_4.pcm");
+    load_sfx("h_atk_5",    "romfs:/audio/h_atk_5.pcm");
+    load_sfx("h_atk_6",    "romfs:/audio/h_atk_6.pcm");
+    load_sfx("h_atk_7",    "romfs:/audio/h_atk_7.pcm");
+    load_sfx("h_taunt",    "romfs:/audio/h_taunt.pcm");
+    load_sfx("h_bell",     "romfs:/audio/h_bell.pcm");
+    load_sfx("h_yell",     "romfs:/audio/h_yell.pcm");
+    load_sfx("h_hurt_0",   "romfs:/audio/h_hurt_0.pcm");
+    load_sfx("h_hurt_1",   "romfs:/audio/h_hurt_1.pcm");
+    load_sfx("h_hurt_2",   "romfs:/audio/h_hurt_2.pcm");
+    /* NPC voices (v_*) are loaded lazily on demand in ss_audio_sfx() to save boot time & RAM! */
 }
 
 void ss_audio_stop_bgm(void) {
@@ -286,10 +285,29 @@ void ss_audio_update(void) {
 }
 
 void ss_audio_sfx(const char *name) {
-    if (!g_ok) return;
+    if (!g_ok || !name || !*name) return;
     SfxClip *clip = NULL;
     for (int i = 0; i < g_nSfx; i++) {
         if (!strcmp(g_sfx[i].name, name)) { clip = &g_sfx[i]; break; }
+    }
+    /* Lazy on-demand loader for NPC / Hornet dialogue voices (recycles oldest v_* slot if cache full) */
+    if (!clip) {
+        if (g_nSfx >= MAX_SFX) {
+            for (int i = 0; i < g_nSfx; i++) {
+                if (g_sfx[i].name[0] == 'v' && g_sfx[i].name[1] == '_') {
+                    if (g_sfx[i].pcm) linearFree(g_sfx[i].pcm);
+                    memmove(&g_sfx[i], &g_sfx[i + 1], (size_t)(g_nSfx - i - 1) * sizeof(SfxClip));
+                    g_nSfx--;
+                    break;
+                }
+            }
+        }
+        char path[64];
+        snprintf(path, sizeof path, "romfs:/audio/%s.pcm", name);
+        load_sfx(name, path);
+        for (int i = 0; i < g_nSfx; i++) {
+            if (!strcmp(g_sfx[i].name, name)) { clip = &g_sfx[i]; break; }
+        }
     }
     if (!clip) return;
     int ch = SFX_CH0 + g_sfxNext;
