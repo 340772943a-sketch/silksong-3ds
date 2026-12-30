@@ -2330,7 +2330,7 @@ static const NpcDef NPCS[] = {
     { "bonetown",                277.1f,  6.0f, "佩布 (骨底商店)", "Pebb (Shop)",        "Pebb (Tienda)",     "Bonebottom", "BB_SHOPKEEP_MEET",             true,  0.0f, 1,  0, 0,                   0 },
     { "bonetown",                286.4f,  6.0f, "修补匠 (菲克瑟)", "Fixer Pilgrim",      "Reparador",         "Bonebottom", "BB_FIXER_GENERIC",             false, 3.0f, 0,  1, STORY_BONETOWN_WEAK, 0 },
     { "bonetown",                246.0f,  6.0f, "朝圣者",          "Pilgrim",            "Peregrino",         "Bonebottom", "BB_RESIDENT_PILGRIMSREST",     false, 4.5f, 0,  2, STORY_BONETOWN_WEAK, 0 },
-    { "mosstown_02c",             45.7f,  2.0f, "苔藓德鲁伊",      "Moss Druid",         "Druida del Musgo",  "Bonebottom", "MOSSCREEP_MEET_ALT",           true,  0.0f, 5,  3, 0,                   0 },
+    { "mosstown_02c",             45.7f,  4.45f,"苔藓德鲁伊",      "Moss Druid",         "Druida del Musgo",  "Bonebottom", "MOSSCREEP_MEET_ALT",           true,  0.0f, 5,  3, 0,                   0 },
     { "belltown",                 55.4f,  6.0f, "弗雷 (钟心商店)", "Frey (Belltown)",    "Frey (Tienda)",     "Belltown",   "SHOPKEEP_MEET_ALT",            true,  0.0f, 6,  4, 0,                   0 },
     { "belltown",                 76.7f,  6.0f, "帕沃 (钟心迎宾)", "Pavo (Greeter)",     "Pavo (Anfitrión)",  "Belltown",   "GREETER_MEET_ACT3",            false, 3.5f, 0,  5, 0,                   0 },
     { "room_forge",              114.2f, 31.0f, "熔炉之女",        "Forge Daughter",     "Hija de Forja",     "Forge",      "FORGE_DAUGHTER_MEET_1",        true,  0.0f, 3,  6, 0,                   0 },
@@ -2344,15 +2344,15 @@ static const NpcDef NPCS[] = {
     { "belltown_room_pinsmith",   25.8f,  6.0f, "普林尼 (针匠)",   "Plinney (Pinmaster)","Plinney (Agujas)",  "Belltown",   "PINSMITH_QUEST_REPEAT",        true,  0.0f, 4, 14, 0,                   0 },
     { "bay_shop",                 18.4f,  5.0f, "海湾商人",        "Bay Shopkeeper",     "Mercader Bahía",    "Bay",        "BAY_SHOP_MEET",                true,  0.0f, 1, 15, 0,                   0 },
     /* Extended Authentic PC NPCs (verified coordinates & dedicated sprites from Unity scene/tk2d bundles) */
-    { "belltown_room_doctor",     26.8f,  4.0f, "雅纳碧医生",      "Doctor Yarnaby",     "Dra. Yarnaby",      "Belltown",   "DOCTOR_CURSE_FIX_OFFER",       false, 0.0f, 0, 16, 0,                   0 },
+    { "belltown_room_doctor",     25.9f,  6.6f, "雅纳碧医生",      "Doctor Yarnaby",     "Dra. Yarnaby",      "Belltown",   "DOCTOR_CURSE_FIX_OFFER",       false, 0.0f, 0, 16, 0,                   0 },
     { "bone_east_umbrella",       27.6f,  6.0f, "裁缝师",          "Seamstress",         "Costurera",         "Wilds",      "SEAMSTRESS_BROLLY_QUEST_OFFER",false, 0.0f, 0, 17, 0,                   0 },
-    { "under_17",                 75.9f, 23.0f, "第十二建筑师",    "Twelfth Architect",  "Arquitecto XII",    "Under",      "ARCHITECT_SHOP_TALK_REPEAT",   true,  0.0f, 8, 18, 0,                   0 },
+    { "under_17",                 76.5f, 24.5f, "第十二建筑师",    "Twelfth Architect",  "Arquitecto XII",    "Under",      "ARCHITECT_SHOP_TALK_REPEAT",   true,  0.0f, 8, 18, 0,                   0 },
     { "peak_mask_maker",          19.7f,  5.0f, "面具制作师",      "Mask Maker",         "Forjador Máscaras", "Peak",       "MASK_MAKER_MEET",              false, 0.0f, 0, 19, 0,                   0 },
     { "room_huntress",            14.0f,  5.0f, "女猎手",          "Huntress",           "Cazadora",          "Wilds",      "HUNTRESS_QUEST_DECLINE",       false, 0.0f, 0, 20, 0,                   0 },
     { "room_pinstress",           25.1f,  6.0f, "针艺大师",        "Pinstress",          "Maestra Agujas",    "Quests",     "QUEST_PINSTRESS_BATTLE_PRE_DESC_WALL", false, 0.0f, 0, 21, 0,          0 },
     { "room_caravan_interior",    14.1f,  5.0f, "穆什卡 (旅团长)", "Mooshka (Caravan)",  "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 0.0f, 0, 22, 0,                   0 },
     { "greymoor_08",              42.5f,  3.0f, "穆什卡 (跳蚤旅团)","Mooshka (Caravan)", "Mooshka",           "Caravan",    "TROUPE_LEADER_GREYMOOR_REPEAT",false, 2.5f, 0, 22, 0,                   0 },
-    { "room_diving_bell",         22.5f,  6.0f, "巴洛 (潜钟技师)", "Ballow (Diving Bell)","Ballow",           "Forge",      "BALLOW_DIVING_BELL_PT2",       false, 0.0f, 0, 23, 0,                   0 },
+    { "room_diving_bell",         23.8f,  6.0f, "巴洛 (潜钟技师)", "Ballow (Diving Bell)","Ballow",           "Forge",      "BALLOW_DIVING_BELL_PT2",       false, 0.0f, 0, 23, 0,                   0 },
     { "halfway_01",               25.1f, 19.0f, "努努 (猎人图鉴)", "Nuu (Journal)",      "Nuu",               "Caravan",    "TROUPE_MEMBER_SHORT_BREW_FULL",false, 1.5f, 0, 24, 0,                   0 },
     { "bone_east_14b",           246.0f, 19.0f, "蘑菇先生",        "Mr. Mushroom",       "Sr. Champiñón",     "Quests",     "QUEST_MRMUSHROOM_DESC_END",    false, 0.0f, 0, 25, 0,                   0 },
 };
@@ -4121,7 +4121,19 @@ static void update_enemies(float dt) {
                 int aheadX = (int)floorf(nx + (e->vx >= 0 ? 0.55f : -0.55f));
                 bool wallAhead = room_solid(&R, aheadX, curY);
                 bool cliffAhead = onFloor && (e->aiStyle != AI_CRAWL_HOPPER || e->state == 0) && !room_solid(&R, aheadX, (int)floorf(e->y - 0.85f));
-                if (wallAhead || cliffAhead || nx < e->minX || nx > e->maxX) {
+                /* Respect NPC safe zones (matching PC Mapper/NPC Enemy Range) so enemies never pile on top of NPCs! */
+                bool npcZoneAhead = false;
+                for (int ni = 0; ni < NUM_NPCS; ni++) {
+                    if (npc_is_visible(ni) && fabsf(nx - g_npcState[ni].x) < 5.2f && fabsf(e->y - NPCS[ni].y) < 4.5f) {
+                        if ((e->vx < 0 && nx < e->x && e->x >= g_npcState[ni].x) ||
+                            (e->vx > 0 && nx > e->x && e->x <= g_npcState[ni].x) ||
+                            fabsf(nx - g_npcState[ni].x) < fabsf(e->x - g_npcState[ni].x)) {
+                            npcZoneAhead = true;
+                            break;
+                        }
+                    }
+                }
+                if (wallAhead || cliffAhead || npcZoneAhead || nx < e->minX || nx > e->maxX) {
                     if (e->aiStyle == AI_CRAWL_ROLLER && e->state == 2) {
                         e->state = 3; e->timer = 0.72f; e->vx = 0.0f;
                         if (e->contactDmg >= 2) {
@@ -7827,6 +7839,8 @@ int main(void) {
         if (skEnv && *skEnv) P.silk = atoi(skEnv);
         const char *rsEnv = getenv("SS_ROSARIES");
         if (rsEnv && *rsEnv) { P.rosaries = atoi(rsEnv); g_currencyT = 5.0f; }
+        const char *sfEnv = getenv("SS_STORY_FLAGS");
+        if (sfEnv && *sfEnv) g_storyFlags = (u32)strtoul(sfEnv, NULL, 0);
         const char *st = getenv("SS_START");
         if (st && *st) {
             char rm[40]; float sx = 0, sy = 0;
