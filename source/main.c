@@ -1760,6 +1760,17 @@ static int classify_boss_type(const char *room, const char *name) {
     return 7; /* Coral / Citadel / Abyss / Bay DLC bosses */
 }
 
+static bool boss_is_grounded(const Enemy *e) {
+    if (!e || e->kind != EK_BOSS) return false;
+    if (e->bossType == 1 || e->bossType == 2 || e->bossType == 3 || e->bossType == 6) return true;
+    if (e->bossType == 7) {
+        if (strstr(e->name, "Knight") || strstr(e->name, "Warrior") || strstr(e->name, "Judge") ||
+            strstr(e->name, "Guard")  || strstr(e->name, "Hunter")  || strstr(e->name, "Beast"))
+            return true;
+    }
+    return false;
+}
+
 static bool find_open_air(int *ix, int *iy) {
     if (!room_solid(&R, *ix, *iy)) return true;
     for (int r = 1; r <= 24; r++) {
@@ -1827,10 +1838,16 @@ static void spawn_enemies_for_room(const char *id) {
                     int fy = biy;
                     while (fy > 2 && !room_solid(&R, bix, fy - 1)) fy--;
                     float realFloorY = (float)fy;
-                    b->x = bx; b->y = by + 0.3f; b->homeX = bx;
+                    b->x = bx; b->homeX = bx;
                     b->baseY = realFloorY;
-                    b->homeY = fminf(by + 1.5f, realFloorY + 5.2f);
-                    if (b->homeY < realFloorY + 2.5f) b->homeY = realFloorY + 3.5f;
+                    if (boss_is_grounded(b)) {
+                        b->y = realFloorY + 0.55f;
+                        b->homeY = realFloorY + 0.55f;
+                    } else {
+                        b->y = by + 0.3f;
+                        b->homeY = fminf(by + 1.5f, realFloorY + 5.2f);
+                        if (b->homeY < realFloorY + 2.5f) b->homeY = realFloorY + 3.5f;
+                    }
                     b->minX = fmaxf(2.0f, bx - 22.0f); b->maxX = fminf((float)R.w - 2.0f, bx + 22.0f);
                 }
                 b->hp = b->maxHp = hp; b->contactDmg = classify_enemy_contact_dmg(enm, EK_BOSS, hp); b->geoDrop = geo > 0 ? geo : 12; b->shardDrop = sh;
@@ -4235,11 +4252,13 @@ static void update_enemies(float dt) {
             //         7=ceiling slam fly-up, 8=ceiling slam impact + stalactite rocks / mossgrub summon!
             float phMul = (e->bossPhase == 3) ? 1.38f : (e->bossPhase == 2 ? 1.18f : 1.0f);
             float swoopSpd = (!strcmp(R.id, "tut_03")) ? 18.0f : (16.0f + (float)(e->bossType % 4) * 2.0f);
+            bool groundedBoss = boss_is_grounded(e);
             float floorY = e->baseY;
-            float swoopY = floorY + 2.35f; // Official tut_03 Swoop Height = 18.19 (floor 15.8 + 2.39)
+            float swoopY = groundedBoss ? (floorY + 0.55f) : (floorY + 2.35f); // Official tut_03 Swoop Height = 18.19 (floor 15.8 + 2.39)
             float ceilY  = floorY + 8.0f;  // Official tut_03 Max Height = 23.8 (floor 15.8 + 8.0)
             float hoverY = fminf(e->homeY, floorY + 5.6f);
             if (hoverY < floorY + 3.0f) hoverY = floorY + 4.0f;
+            float restY = groundedBoss ? (floorY + 0.55f) : hoverY;
             if (e->state == 6) {
                 bool inArena = (P.x >= e->minX - 1.5f && P.x <= e->maxX + 1.5f && fabsf(P.y - floorY) < 7.5f);
 #ifdef __HOST__
@@ -4273,7 +4292,7 @@ static void update_enemies(float dt) {
             e->timer -= dt;
             if (e->state == 4) { // Roar intro cutscene
                 e->facing = (dx >= 0) ? 1 : -1;
-                e->y += (hoverY - e->y) * dt * 2.5f;
+                e->y += (restY - e->y) * dt * (groundedBoss ? 6.0f : 2.5f);
                 if (e->timer > 0.25f) {
                     g_shakeT = 0.12f;
                     if (((int)(e->timer * 30.0f) & 3) == 0)
@@ -4283,11 +4302,12 @@ static void update_enemies(float dt) {
                 }
                 if (e->timer <= 0) { e->state = 0; e->timer = 0.90f / phMul; }
             } else if (e->state == 5) { // Stunned on arena floor
-                e->y += ((floorY + 1.0f) - e->y) * dt * 6.0f;
+                e->y += ((groundedBoss ? (floorY + 0.55f) : (floorY + 1.0f)) - e->y) * dt * 6.0f;
                 if (e->timer <= 0) { e->state = 3; e->timer = 0.55f / phMul; }
-            } else if (e->state == 0) { // Hover & Move Choice (Swoop vs Ceiling Slam)
-                float targetY = (e->bossType == 1 || e->bossType == 2 || e->bossType == 3) ? floorY + 0.5f : hoverY;
-                float ny = e->y + (targetY - e->y) * dt * 2.8f + sinf(e->animT * 3.5f * phMul) * 0.04f;
+            } else if (e->state == 0) { // Hover / Ground Idle & Move Choice
+                float ny = groundedBoss
+                    ? (e->y + (restY - e->y) * dt * 6.0f)
+                    : (e->y + (restY - e->y) * dt * 2.8f + sinf(e->animT * 3.5f * phMul) * 0.04f);
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
                 e->facing = (dx >= 0) ? 1 : -1;
                 if (e->timer <= 0) {
@@ -4298,24 +4318,39 @@ static void update_enemies(float dt) {
                         e->state = 1; e->timer = 0.48f / phMul; e->vx = 0; e->vy = 0;
                     }
                 }
-            } else if (e->state == 1) { // Swoop Antic
+            } else if (e->state == 1) { // Swoop / Dash Antic
                 e->facing = (dx >= 0) ? 1 : -1;
-                float ny = e->y + sinf(e->animT * 32.0f) * 0.12f;
-                if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
+                if (groundedBoss) {
+                    e->x += sinf(e->animT * 32.0f) * 0.06f;
+                    e->y = floorY + 0.55f;
+                } else {
+                    float ny = e->y + sinf(e->animT * 32.0f) * 0.12f;
+                    if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
+                }
                 if (e->timer <= 0) {
                     e->state = 2; e->timer = 1.35f / phMul;
                     float dir = (dx >= 0) ? 1.0f : -1.0f;
                     e->vx = dir * swoopSpd * phMul;
-                    e->vy = (swoopY - e->y) * (3.2f * phMul);
-                    if (e->vy > -7.0f && e->y > swoopY + 0.6f) e->vy = -10.5f * phMul;
+                    if (groundedBoss) {
+                        e->vy = 0.0f;
+                    } else {
+                        e->vy = (swoopY - e->y) * (3.2f * phMul);
+                        if (e->vy > -7.0f && e->y > swoopY + 0.6f) e->vy = -10.5f * phMul;
+                    }
                     ss_audio_sfx("sfx_e_dive");
                 }
-            } else if (e->state == 2) { // Swoop Dive & Floor Skim
+            } else if (e->state == 2) { // Swoop Dive / Ground Charge Dash
                 float nx = e->x + e->vx * dt;
-                if (e->y <= swoopY + 0.35f) e->vy = (swoopY - e->y) * 6.5f;
-                float ny = e->y + e->vy * dt;
-                if (ny < floorY + 1.0f) ny = floorY + 1.0f;
-                if (ny > ceilY) ny = ceilY;
+                float ny = e->y;
+                if (groundedBoss) {
+                    e->vy = 0.0f;
+                    ny = floorY + 0.55f;
+                } else {
+                    if (e->y <= swoopY + 0.35f) e->vy = (swoopY - e->y) * 6.5f;
+                    ny = e->y + e->vy * dt;
+                    if (ny < floorY + 1.0f) ny = floorY + 1.0f;
+                    if (ny > ceilY) ny = ceilY;
+                }
                 bool hitW = (nx <= e->minX || nx >= e->maxX || room_solid(&R, (int)floorf(nx), (int)floorf(e->y)));
                 if (!hitW) e->x = nx;
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
@@ -4344,9 +4379,9 @@ static void update_enemies(float dt) {
                 }
             } else if (e->state == 8) { // Ceiling Slam Recover
                 if (e->timer <= 0) { e->state = 3; e->timer = 0.65f / phMul; }
-            } else { // State 3: Swoop/Slam Recover
-                float recY = (e->timer > 0.35f) ? (floorY + 2.6f) : hoverY;
-                float ny = e->y + (recY - e->y) * dt * 3.5f;
+            } else { // State 3: Swoop/Slam/Charge Recover
+                float recY = groundedBoss ? (floorY + 0.55f) : ((e->timer > 0.35f) ? (floorY + 2.6f) : hoverY);
+                float ny = e->y + (recY - e->y) * dt * (groundedBoss ? 6.0f : 3.5f);
                 if (!room_solid(&R, (int)floorf(e->x), (int)floorf(ny))) e->y = ny;
                 if (e->timer <= 0) { e->state = 0; e->timer = 0.85f / phMul; }
             }
@@ -4354,9 +4389,10 @@ static void update_enemies(float dt) {
             {
                 float bMinX = g_arenaLocked ? (g_arenaMinX + 1.25f) : e->minX;
                 float bMaxX = g_arenaLocked ? (g_arenaMaxX - 1.25f) : e->maxX;
+                float minY  = groundedBoss ? (floorY + 0.55f) : (floorY + 1.0f);
                 if (e->x < bMinX) { e->x = bMinX; e->vx = fabsf(e->vx) * 0.65f + 4.5f; e->facing = 1; }
                 if (e->x > bMaxX) { e->x = bMaxX; e->vx = -(fabsf(e->vx) * 0.65f + 4.5f); e->facing = -1; }
-                if (e->y < floorY + 1.0f) { e->y = floorY + 1.0f; if (e->vy < 0) e->vy = 0; }
+                if (e->y < minY)  { e->y = minY; if (e->vy < 0) e->vy = 0; }
                 if (e->y > ceilY) { e->y = ceilY; if (e->vy > 0) e->vy = 0; }
             }
         }
@@ -5576,28 +5612,52 @@ static void draw_enemy(const Enemy *e, float cx, float cy) {
     if (!isAnimFly && !isAnimCrw && !isAnimBoss && S_ENEMY_WORLD.nnames > 0) {
         char key[36];
         enemy_norm_key(e->name, key, sizeof key);
-        int wfi = key[0] ? spr_named(&S_ENEMY_WORLD, key) : -1;
-        if (wfi < 0 && key[0]) {
+        int wfi = -1;
+        int wai = key[0] ? spr_anim(&S_ENEMY_WORLD, key) : -1;
+        if (wai < 0 && key[0]) {
             size_t bestLen = 0;
-            for (int i = 0; i < S_ENEMY_WORLD.nnames; i++) {
-                const char *nm = S_ENEMY_WORLD.names[i];
+            for (int i = 0; i < S_ENEMY_WORLD.nanims; i++) {
+                const char *nm = S_ENEMY_WORLD.anims[i].name;
                 size_t nl = strlen(nm);
                 if (nl >= 4 && strncmp(key, nm, nl) == 0 && (key[nl] == 0 || key[nl] == '_') && nl > bestLen) {
                     bestLen = nl;
-                    wfi = S_ENEMY_WORLD.nameFrame[i];
+                    wai = i;
+                }
+            }
+        }
+        if (wai >= 0) {
+            const Anim *wan = &S_ENEMY_WORLD.anims[wai];
+            int fidx = 0;
+            if (wan->count > 1 && e->life == ES_ALIVE) {
+                float fps = wan->fps * (e->aggro ? 1.25f : 1.0f);
+                if (e->kind == EK_CRAWLER && fabsf(e->vx) < 0.2f) fps *= 0.45f;
+                fidx = ((int)(e->animT * fps)) % wan->count;
+            }
+            wfi = S_ENEMY_WORLD.animFrames[wan->first + fidx];
+        } else {
+            wfi = key[0] ? spr_named(&S_ENEMY_WORLD, key) : -1;
+            if (wfi < 0 && key[0]) {
+                size_t bestLen = 0;
+                for (int i = 0; i < S_ENEMY_WORLD.nnames; i++) {
+                    const char *nm = S_ENEMY_WORLD.names[i];
+                    size_t nl = strlen(nm);
+                    if (nl >= 4 && strncmp(key, nm, nl) == 0 && (key[nl] == 0 || key[nl] == '_') && nl > bestLen) {
+                        bestLen = nl;
+                        wfi = S_ENEMY_WORLD.nameFrame[i];
+                    }
                 }
             }
         }
         if (wfi >= 0) {
             const Frame *ef = &S_ENEMY_WORLD.frames[wfi];
-            float bobY = 0.0f;
-            if (e->life == ES_ALIVE) {
-                if (e->kind == EK_FLY) bobY = sinf(e->animT * 6.0f) * 2.0f;
-                else if (e->kind == EK_CRAWLER && fabsf(e->vx) > 0.3f) bobY = -fabsf(sinf(e->animT * 9.0f)) * 2.0f;
+            float drawY = sy;
+            if (e->kind == EK_CRAWLER || (e->kind == EK_BOSS && boss_is_grounded(e))) {
+                drawY = sy + 9.5f - (float)ef->h * 0.5f;
+            } else if (e->life == ES_ALIVE && e->kind == EK_FLY) {
+                drawY = sy + sinf(e->animT * 6.0f) * 1.8f;
             }
-            float groundAdj = (e->kind == EK_CRAWLER && ef->h > 28) ? ((float)(ef->h - 28) * 0.35f) : 0.0f;
-            spr_draw_tinted(&S_ENEMY_WORLD, wfi, sx, sy + bobY - groundAdj, e->facing < 0, useTint);
-            if (e->flashT > 0.08f) extra_draw("hit_white", sx, sy - 4.0f, 0.72f, 0.62f);
+            spr_draw_tinted(&S_ENEMY_WORLD, wfi, sx, drawY, e->facing < 0, useTint);
+            if (e->flashT > 0.08f) extra_draw("hit_white", sx, drawY - 4.0f, 0.72f, 0.62f);
             return;
         }
     }
