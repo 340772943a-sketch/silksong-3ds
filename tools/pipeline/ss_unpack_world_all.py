@@ -184,7 +184,7 @@ def classify_enemy(gn, hp, sc):
         return "fly"
     return "crawler"
 
-def process_scene(bp, enemies_only=False):
+def process_scene(bp, enemies_only=False, rooms_only=False):
     sc = os.path.basename(bp)[:-7].lower()
     if sc in SKIP_SCENES or sc.startswith("cinematic_"):
         return None
@@ -196,13 +196,22 @@ def process_scene(bp, enemies_only=False):
     tm = extract_tilemap(env)
     if tm is None:
         return None
-    rw, rh, solid, solid_bytes, solid_cnt = tm
+    rw, rh, _solid_orig, solid_bytes, solid_cnt = tm
+    solid_ba = bytearray(solid_bytes)
+    def solid(x, y):
+        if x < 0 or y < 0 or x >= rw or y >= rh:
+            return True
+        idx = y * rw + x
+        return ((solid_ba[idx >> 3] >> (idx & 7)) & 1) != 0
 
-    gos, go_tf, tr, boxes = {}, {}, {}, {}
+    gos, go_layer, go_active, go_tf, tr, boxes = {}, {}, {}, {}, {}, {}
     for o in env.objects:
         t = o.type.name
         if t == "GameObject":
-            gos[o.path_id] = o.read().m_Name
+            gd = o.read_typetree()
+            gos[o.path_id] = gd.get("m_Name", "")
+            go_layer[o.path_id] = gd.get("m_Layer", -1)
+            go_active[o.path_id] = bool(gd.get("m_IsActive", 1))
         elif t == "Transform":
             d = o.read_typetree()
             go_tf[d["m_GameObject"]["m_PathID"]] = o.path_id
@@ -257,6 +266,63 @@ def process_scene(bp, enemies_only=False):
                 return True
             cur = tr[cur][5]
         return False
+
+    DYN_COLL_KW = ("gate", "door", "lock", "arena", "battle", "breakable", "crumb", "secret",
+                   "lift", "elev", "plat", "bridge", "trap", "switch", "lever", "blocker",
+                   "one way", "oneway", "jumpthrough")
+    def is_static_terrain_chain(gid):
+        cur = go_tf.get(gid, 0); seen = set()
+        while cur and cur in tr and cur not in seen:
+            seen.add(cur)
+            g2 = tr[cur][6]
+            if not go_active.get(g2, True):
+                return False
+            nm2 = gos.get(g2, "").lower()
+            if "black thread world" in nm2 or any(k in nm2 for k in DYN_COLL_KW):
+                return False
+            cur = tr[cur][5]
+        return True
+
+    # Stamp missing active non-trigger thick Layer-8 "terrain collider" BoxCollider2Ds into solid_ba!
+    stamped_tiles = 0
+    if not enemies_only:
+        for o in env.objects:
+            if o.type.name != "BoxCollider2D":
+                continue
+            d = o.read_typetree()
+            if not d.get("m_Enabled", 1) or d.get("m_IsTrigger", 0):
+                continue
+            gid = d["m_GameObject"]["m_PathID"]
+            if go_layer.get(gid, -1) != 8:
+                continue
+            if not gos.get(gid, "").lower().startswith("terrain collider"):
+                continue
+            if not is_static_terrain_chain(gid):
+                continue
+            wx, wy, wsx, wsy, rot = get_world(go_tf.get(gid, 0))
+            rm = abs(rot) % 90.0
+            if rm > 12.0 and (90.0 - rm) > 12.0:
+                continue
+            ox, oy = d["m_Offset"]["x"], d["m_Offset"]["y"]
+            bx, by = d["m_Size"]["x"], d["m_Size"]["y"]
+            cx = wx + ox * wsx
+            cy = wy + oy * wsy
+            hw = abs(bx * wsx) * 0.5
+            hh = abs(by * wsy) * 0.5
+            if hw < 1.5 or hh < 1.0:
+                continue
+            x0 = max(0, int(math.floor(cx - hw + 0.15)))
+            x1 = min(rw - 1, int(math.ceil(cx + hw - 0.15)) - 1)
+            y0 = max(0, int(math.floor(cy - hh + 0.15)))
+            y1 = min(rh - 1, int(math.ceil(cy + hh - 0.15)) - 1)
+            for iy in range(y0, y1 + 1):
+                row_off = iy * rw
+                for ix in range(x0, x1 + 1):
+                    idx = row_off + ix
+                    if ((solid_ba[idx >> 3] >> (idx & 7)) & 1) == 0:
+                        solid_ba[idx >> 3] |= (1 << (idx & 7))
+                        stamped_tiles += 1
+        solid_bytes = bytes(solid_ba)
 
     waters, benches, enemies, locks, gates, pickups = [], [], [], [], [], []
     dc = (0.58, 0.63, 0.65, 0.78)
@@ -364,6 +430,33 @@ def process_scene(bp, enemies_only=False):
     elif sc == "tut_03": sx, sy = 58.0, 16.5
     elif sc == "bonetown": sx, sy = 120.0, 6.5
 
+    if rooms_only:
+        import shutil
+        rp = os.path.join(ROOMS_DIR, f"{sc}.room")
+        if stamped_tiles > 0 and os.path.exists(rp):
+            with open(rp, "rb") as f:
+                old = bytearray(f.read())
+            grid_off = 4 + 16 + 128 + 4 # 152 bytes
+            sbytes = (rw * rh + 7) // 8
+            if len(old) >= grid_off + sbytes:
+                old[grid_off:grid_off + sbytes] = solid_bytes
+                with open(rp, "wb") as f:
+                    f.write(old)
+                hd_rp = os.path.join(WORK_DIR, "romfs_hd", "rooms", f"{sc}.room")
+                if os.path.isdir(os.path.dirname(hd_rp)):
+                    shutil.copy2(rp, hd_rp)
+        elif not os.path.exists(rp):
+            with open(rp, "wb") as f:
+                f.write(b"HKRM")
+                f.write(struct.pack("<HHHHff", 3, rw, rh, 0, sx, sy))
+                f.write(pad32("") + pad32("") + pad32(sc) + pad32(""))
+                f.write(struct.pack("<HH", 1, 0))
+                f.write(solid_bytes)
+            hd_rp = os.path.join(WORK_DIR, "romfs_hd", "rooms", f"{sc}.room")
+            if os.path.isdir(os.path.dirname(hd_rp)):
+                shutil.copy2(rp, hd_rp)
+        return dict(scene=sc, stamped=stamped_tiles)
+
     if not enemies_only:
         # Write .room (only if not already present so baked visual rooms keep exact header)
         rp = os.path.join(ROOMS_DIR, f"{sc}.room")
@@ -394,12 +487,13 @@ def process_scene(bp, enemies_only=False):
 def main():
     import shutil
     enemies_only = "--enemies-only" in sys.argv[1:]
+    rooms_only = "--rooms-only" in sys.argv[1:]
     bundles = sorted(glob.glob(f"{SCENES_DIR}/*.bundle"))
-    mode = "ENEMIES-ONLY" if enemies_only else "FULL"
+    mode = "ROOMS-ONLY" if rooms_only else ("ENEMIES-ONLY" if enemies_only else "FULL")
     print(f"Unpacking ALL {len(bundles)} Silksong scenes ({mode}) across 10 workers...", flush=True)
     results = []
     with ProcessPoolExecutor(max_workers=10) as ex:
-        futs = {ex.submit(process_scene, bp, enemies_only): bp for bp in bundles}
+        futs = {ex.submit(process_scene, bp, enemies_only, rooms_only): bp for bp in bundles}
         done = 0
         for fut in as_completed(futs):
             done += 1
@@ -408,6 +502,14 @@ def main():
                 results.append(res)
             if done % 100 == 0 or done == len(bundles):
                 print(f"  [{done:3d}/{len(bundles)}] playable rooms so far: {len(results)}", flush=True)
+
+    if rooms_only:
+        updated = [r for r in results if r.get("stamped", 0) > 0]
+        updated.sort(key=lambda r: -r["stamped"])
+        print(f"\nDONE (rooms-only)! Updated {len(updated)}/{len(results)} rooms with Layer-8 terrain colliders:")
+        for r in updated[:25]:
+            print(f"  {r['scene']:30s} +{r['stamped']} solid tiles")
+        return
 
     results.sort(key=lambda r: r["scene"])
     all_spawns, all_waters, all_benches, all_enemies, all_pickups = [], [], [], [], []

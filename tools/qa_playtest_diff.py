@@ -574,12 +574,12 @@ def run_suite4_playtests():
                        f"endRoom={m['room']} x={m['x']:.1f} y={m['y']:.1f}")
 
     # Test 8b: Diving Bell descent room_diving_bell -> abyss_01
-    rc, m, _ = run_host("pt_diving_bell", "room_diving_bell 26.0 4.0",
+    rc, m, _ = run_host("pt_diving_bell", "room_diving_bell 28.5 6.0",
                         script="10:NONE;6:UP;20:NONE", shot_frames=[28])
     if m:
         print(f"  [Diving Bell -> abyss_01] endRoom={m['room']}")
         if m["room"] != "abyss_01":
-            report_bug("P1", "Suite4-Play", "room_diving_bell", "Pressing UP at Diving Bell (26.0,4.0) did not descend to abyss_01",
+            report_bug("P1", "Suite4-Play", "room_diving_bell", "Pressing UP at Diving Bell (28.5,6.0) did not descend to abyss_01",
                        f"endRoom={m['room']} x={m['x']:.1f} y={m['y']:.1f}")
 
     # Test 9: Check enemies stuck inside solid walls across 12 major Act 1 rooms!

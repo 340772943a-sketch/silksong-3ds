@@ -2373,7 +2373,7 @@ static const NpcDef NPCS[] = {
     { "belltown_room_pinsmith",   25.8f,  6.0f, "普林尼 (针匠)",   "Plinney (Pinmaster)","Plinney (Agujas)",  "Belltown",   "PINSMITH_QUEST_REPEAT",        true,  0.0f, 4, 14, 0,                   0 },
     { "bay_shop",                 18.4f,  5.0f, "海湾商人",        "Bay Shopkeeper",     "Mercader Bahía",    "Bay",        "BAY_SHOP_MEET",                true,  0.0f, 1, 15, 0,                   0 },
     /* Extended Authentic PC NPCs (verified coordinates & dedicated sprites from Unity scene/tk2d bundles) */
-    { "belltown_room_doctor",     25.9f,  4.0f, "雅纳碧医生",      "Doctor Yarnaby",     "Dra. Yarnaby",      "Belltown",   "DOCTOR_CURSE_FIX_OFFER",       false, 0.0f, 0, 16, 0,                   0 },
+    { "belltown_room_doctor",     25.9f,  7.0f, "雅纳碧医生",      "Doctor Yarnaby",     "Dra. Yarnaby",      "Belltown",   "DOCTOR_CURSE_FIX_OFFER",       false, 0.0f, 0, 16, 0,                   0 },
     { "bone_east_umbrella",       27.6f,  6.0f, "裁缝师",          "Seamstress",         "Costurera",         "Wilds",      "SEAMSTRESS_BROLLY_QUEST_OFFER",false, 0.0f, 0, 17, 0,                   0 },
     { "under_17",                 76.5f, 24.5f, "第十二建筑师",    "Twelfth Architect",  "Arquitecto XII",    "Under",      "ARCHITECT_SHOP_TALK_REPEAT",   true,  0.0f, 8, 18, 0,                   0 },
     { "peak_mask_maker",          19.7f,  5.0f, "面具制作师",      "Mask Maker",         "Forjador Máscaras", "Peak",       "MASK_MAKER_MEET",              false, 0.0f, 0, 19, 0,                   0 },
@@ -6257,8 +6257,8 @@ static void draw_top(void) {
     }
     // Deep Docks Diving Bell <-> Abyss console
     if (!strcmp(R.id, "room_diving_bell") || !strcmp(R.id, "abyss_01")) {
-        float bx = !strcmp(R.id, "room_diving_bell") ? 26.0f : 22.0f;
-        float by = !strcmp(R.id, "room_diving_bell") ? 4.0f : 6.0f;
+        float bx = !strcmp(R.id, "room_diving_bell") ? 28.5f : 22.0f;
+        float by = 6.0f;
         float dxp = (bx - cx) * PPU + TOP_W / 2.0f;
         float dyp = (cy - by - 1.6f) * PPU + TOP_H / 2.0f;
         draw_glow(dxp, dyp, 0.54f, 0.48f, 255, 160, 85, 145);
@@ -8876,15 +8876,15 @@ int main(void) {
                             }
                         }
                         if (!acted && (!strcmp(R.id, "room_diving_bell") || !strcmp(R.id, "abyss_01"))) {
-                            float bx = !strcmp(R.id, "room_diving_bell") ? 26.0f : 22.0f;
-                            float by = !strcmp(R.id, "room_diving_bell") ? 4.0f : 6.0f;
-                            if (fabsf(P.x - bx) < 2.8f && fabsf(P.y - by) < 3.5f) {
+                            float bx = !strcmp(R.id, "room_diving_bell") ? 28.5f : 22.0f;
+                            float by = 6.0f;
+                            if (fabsf(P.x - bx) < 2.2f && fabsf(P.y - by) < 3.5f) {
                                 g_shakeT = 0.65f; ss_audio_sfx("roar");
                                 if (!strcmp(R.id, "room_diving_bell")) {
                                     ach_unlock(11);
                                     enter_room("abyss_01", 22.0f, 6.0f, false);
                                 } else {
-                                    enter_room("room_diving_bell", 26.0f, 4.0f, false);
+                                    enter_room("room_diving_bell", 28.5f, 6.0f, false);
                                 }
                                 acted = true;
                             }
