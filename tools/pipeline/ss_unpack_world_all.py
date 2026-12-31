@@ -295,7 +295,8 @@ def process_scene(bp, enemies_only=False, rooms_only=False):
             gid = d["m_GameObject"]["m_PathID"]
             if go_layer.get(gid, -1) != 8:
                 continue
-            if not gos.get(gid, "").lower().startswith("terrain collider"):
+            nm_norm = " ".join(gos.get(gid, "").lower().replace("_", " ").split())
+            if not nm_norm.startswith("terrain collider"):
                 continue
             if not is_static_terrain_chain(gid):
                 continue
@@ -309,7 +310,7 @@ def process_scene(bp, enemies_only=False, rooms_only=False):
             cy = wy + oy * wsy
             hw = abs(bx * wsx) * 0.5
             hh = abs(by * wsy) * 0.5
-            if hw < 1.5 or hh < 1.0:
+            if not ((hw >= 1.5 and hh >= 1.0) or (hw >= 3.0 and hh >= 0.45)):
                 continue
             x0 = max(0, int(math.floor(cx - hw + 0.15)))
             x1 = min(rw - 1, int(math.ceil(cx + hw - 0.15)) - 1)
@@ -455,7 +456,22 @@ def process_scene(bp, enemies_only=False, rooms_only=False):
             hd_rp = os.path.join(WORK_DIR, "romfs_hd", "rooms", f"{sc}.room")
             if os.path.isdir(os.path.dirname(hd_rp)):
                 shutil.copy2(rp, hd_rp)
-        return dict(scene=sc, stamped=stamped_tiles)
+        # Regenerate SSM3 .meta against updated solid grid so gate entry points (ex, ey) never clip in solid!
+        mp = os.path.join(ROOMS_DIR, f"{sc}.meta")
+        with open(mp, "wb") as f:
+            f.write(b"SSM3")
+            f.write(struct.pack("<HH", len(locks), len(gates)))
+            for x0, y0, x1, y1 in locks:
+                f.write(struct.pack("<ffff", x0, y0, x1, y1))
+            for gn, tgt, ent, x0, y0, x1, y1, ex, ey in gates:
+                f.write(struct.pack("<16s16s16sffffff",
+                                    gn.encode()[:15], tgt.encode()[:15], ent.encode()[:15],
+                                    x0, y0, x1, y1, ex, ey))
+            f.write(struct.pack("<ffffffffff", dc[0], dc[1], dc[2], dc[3], hl[0], hl[1], hl[2], hl[3], inten, sat))
+        hd_mp = os.path.join(WORK_DIR, "romfs_hd", "rooms", f"{sc}.meta")
+        if os.path.isdir(os.path.dirname(hd_mp)):
+            shutil.copy2(mp, hd_mp)
+        return dict(scene=sc, stamped=stamped_tiles, w=rw, h=rh, spawn=(sx, sy), solid=solid_bytes)
 
     if not enemies_only:
         # Write .room (only if not already present so baked visual rooms keep exact header)
@@ -504,10 +520,48 @@ def main():
                 print(f"  [{done:3d}/{len(bundles)}] playable rooms so far: {len(results)}", flush=True)
 
     if rooms_only:
+        results.sort(key=lambda r: r["scene"])
+        hd_rooms = os.path.join(WORK_DIR, "romfs_hd", "rooms")
+        # Refresh spawns.txt against updated solid grids
+        all_spawns = [f"{r['scene']} {r['spawn'][0]:.2f} {r['spawn'][1]:.2f}\n" for r in results]
+        sp_p = os.path.join(ROOMS_DIR, "spawns.txt")
+        open(sp_p, "w").writelines(all_spawns)
+        if os.path.isdir(hd_rooms):
+            shutil.copy2(sp_p, os.path.join(hd_rooms, "spawns.txt"))
+        # Snap any clipped bench in benches.txt up to open floor tile above solid
+        grid_map = {r["scene"]: (r["w"], r["h"], r["solid"]) for r in results}
+        bp_txt = os.path.join(ROOMS_DIR, "benches.txt")
+        snapped_benches = 0
+        if os.path.exists(bp_txt):
+            out_lines = []
+            for line in open(bp_txt):
+                parts = line.split()
+                if len(parts) >= 3 and parts[0] in grid_map:
+                    rm, bx, by = parts[0], float(parts[1]), float(parts[2])
+                    w, h, g = grid_map[rm]
+                    ix, iy = int(bx), int(by)
+                    def _sol(x, y):
+                        if x < 0 or y < 0 or x >= w or y >= h: return True
+                        idx = y * w + x
+                        return ((g[idx >> 3] >> (idx & 7)) & 1) != 0
+                    if _sol(ix, iy):
+                        ny = iy
+                        while _sol(ix, ny) and ny < h - 2:
+                            ny += 1
+                        if not _sol(ix, ny):
+                            print(f"  Snapped clipped bench {rm}: ({bx:.2f},{by:.2f}) -> ({bx:.2f},{float(ny):.2f})")
+                            by = float(ny)
+                            snapped_benches += 1
+                    out_lines.append(f"{rm} {bx:.2f} {by:.2f}\n")
+                else:
+                    out_lines.append(line)
+            open(bp_txt, "w").writelines(out_lines)
+            if os.path.isdir(hd_rooms):
+                shutil.copy2(bp_txt, os.path.join(hd_rooms, "benches.txt"))
         updated = [r for r in results if r.get("stamped", 0) > 0]
         updated.sort(key=lambda r: -r["stamped"])
-        print(f"\nDONE (rooms-only)! Updated {len(updated)}/{len(results)} rooms with Layer-8 terrain colliders:")
-        for r in updated[:25]:
+        print(f"\nDONE (rooms-only)! Updated {len(updated)}/{len(results)} rooms, refreshed .meta + spawns.txt, snapped {snapped_benches} bench(es):")
+        for r in updated[:20]:
             print(f"  {r['scene']:30s} +{r['stamped']} solid tiles")
         return
 

@@ -2608,7 +2608,7 @@ static const TravelNode TUBES[] = {
 static const TravelNode SUBS[] = {
     { "bay_01",            142.0f,  9.0f, "BAY_LOCATION_TOWN",     "纺络湾",     "Pharloom Bay" },
     { "bay_cave_sub",       73.8f, 17.0f, "BAY_LOCATION_DEEPCAVE", "溺亡海渊",   "Drowned Abyss" },
-    { "bay_submersible",    26.0f,  6.0f, "BAY_LOCATION_RAFT",     "潜艇舱",     "Submersible" },
+    { "bay_submersible",    26.0f,  7.0f, "BAY_LOCATION_RAFT",     "潜艇舱",     "Submersible" },
     { "bay_fort_sub",       24.0f,  6.0f, "BAY_LOCATION_FORT",     "劫掠者堡垒", "Raider Fort" },
     { "bay_island",        354.0f,  9.0f, "BAY_LOCATION_PILLARS",  "大石柱群",   "Great Pillars" },
     { "bay_mansion",       347.5f,  7.0f, "BAY_LOCATION_MANSION",  "盐沫庄园",   "Saltwater Mansion" },
