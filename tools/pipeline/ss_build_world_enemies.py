@@ -308,6 +308,87 @@ def extract_anim_frames(env, tex_by_pid, mat_to_tex, col_pid, max_frames=4, max_
             return [im]
     return []
 
+def extract_death_frames(env, tex_by_pid, mat_to_tex, col_pid, max_frames=2, max_dim=58):
+    target_obj = None
+    for obj in env.objects:
+        if obj.path_id == col_pid:
+            target_obj = obj
+            break
+    if target_obj is None:
+        return []
+    tree = target_obj.read_typetree()
+    mats = tree.get("materials", [])
+    sdefs = tree.get("spriteDefinitions", [])
+    if not mats or not sdefs:
+        return []
+
+    atlases = [None] * len(mats)
+    def get_im(sdef):
+        mi = sdef.get("materialId", 0)
+        if mi >= len(mats):
+            return None
+        if atlases[mi] is None:
+            mpid = mats[mi].get("m_PathID", 0)
+            tpid = mat_to_tex.get(mpid)
+            if tpid and tpid in tex_by_pid:
+                try:
+                    atlases[mi] = tex_by_pid[tpid].read().image.convert("RGBA")
+                except Exception:
+                    return None
+        im = crop_tk2d(atlases, sdef, max_dim=max_dim)
+        if im is not None:
+            im = trim_alpha(im)
+        return im
+
+    def is_good(im):
+        if im is None or im.width < 12 or im.height < 10:
+            return False
+        arr = np.asarray(im)
+        opq = int((arr[..., 3] > 60).sum())
+        return opq >= 60
+
+    DIE_KW = ("death", "die", "dead", "corpse")
+    SKIP_DIE = ("chunk", "gib", "_fx", "fx_", "particle", "splat", "burst", "dust",
+                "smoke", "glow", "trail", "bullet", "slash", "shadow", "debris")
+    groups = collections.defaultdict(list)
+    for idx, sdef in enumerate(sdefs):
+        fn = (sdef.get("name", "") or "").lower()
+        mi = sdef.get("materialId", 0)
+        if mi >= len(mats):
+            continue
+        if not any(k in fn for k in DIE_KW) or any(b in fn for b in SKIP_DIE):
+            continue
+        pref, num = anim_group_key(fn)
+        if pref:
+            groups[pref].append((num, idx, sdef))
+
+    if not groups:
+        return []
+
+    scored = []
+    for pref, items in groups.items():
+        items.sort(key=lambda x: (x[0], x[1]))
+        sc = 0
+        if "death" in pref or "die" in pref: sc += 20
+        elif "corpse" in pref or "dead" in pref: sc += 15
+        if "pre_death" in pref or "stun_death" in pref: sc -= 6
+        if "charred" in pref or "second" in pref: sc -= 4
+        if len(items) >= 2: sc += 8
+        scored.append((-sc, -min(len(items), 8), pref, items))
+    scored.sort(key=lambda x: (x[0], x[1], x[2]))
+
+    for _, _, pref, items in scored[:4]:
+        n = len(items)
+        pick_idxs = [0] if n == 1 else ([0, n - 1] if max_frames >= 2 else [n - 1])
+        frames = []
+        for pi in pick_idxs:
+            im = get_im(items[pi][2])
+            if is_good(im):
+                frames.append(im)
+        if frames:
+            return frames
+    return []
+
 def write_hksp_rgba4(path, unique_frames, anims, names):
     """Write full HKSP with pages, frames, anims, animFrames, and backward-compatible names.
     unique_frames: [(PIL.Image, ox, oy), ...]
@@ -375,9 +456,12 @@ def main():
 
     print(f"Match coverage (by spawn count): {dict(stats)}")
     col_frame_ids = {} # (bp, pid) -> [fi0, fi1, ...]
+    col_die_fids = {}  # (bp, pid) -> [di0, di1]
     unique_frames = [] # [(PIL.Image, ox, oy), ...]
     key_fids = {}      # enm_key -> [fi0, fi1, ...]
+    key_die_fids = {}  # enm_key -> [di0, di1]
     anim_cols = 0
+    die_cols = 0
     total_cols = 0
     for bp, items in sorted(by_bundle.items()):
         env = UnityPy.load(bp)
@@ -404,21 +488,36 @@ def main():
                     fids.append(len(unique_frames))
                     unique_frames.append((im, -im.width // 2, -im.height // 2))
                 col_frame_ids[ckey] = fids
+                dims = extract_death_frames(env, tex_by_pid, mat_to_tex, pid, max_frames=2, max_dim=58)
+                dfids = []
+                for dim in dims:
+                    dfids.append(len(unique_frames))
+                    unique_frames.append((dim, -dim.width // 2, -dim.height // 2))
+                col_die_fids[ckey] = dfids
                 if fids:
                     total_cols += 1
                     if len(fids) >= 2:
                         anim_cols += 1
+                if dfids:
+                    die_cols += 1
             fids = col_frame_ids[ckey]
             if fids:
                 key_fids[enm_key] = fids
+            dfids = col_die_fids[ckey]
+            if dfids:
+                key_die_fids[enm_key] = dfids
 
     sorted_keys = sorted(key_fids.keys())
     anims = [(k, 8.0, 1, 0, key_fids[k]) for k in sorted_keys]
+    for k in sorted_keys:
+        if k in key_die_fids:
+            anims.append(("d:" + k[:29], 6.0, 2, 0, key_die_fids[k]))
     names = [(k, key_fids[k][0]) for k in sorted_keys]
     npages, nframes, nanims, nnames = write_hksp_rgba4(OUT_SPR, unique_frames, anims, names)
     sz_kb = os.path.getsize(OUT_SPR) // 1024
     pct = (100.0 * anim_cols / total_cols) if total_cols else 0.0
-    print(f"Unique collections animated: {anim_cols}/{total_cols} ({pct:.1f}%)")
+    dpct = (100.0 * die_cols / total_cols) if total_cols else 0.0
+    print(f"Unique collections animated: {anim_cols}/{total_cols} ({pct:.1f}%) | with death sprites: {die_cols}/{total_cols} ({dpct:.1f}%)")
     print(f"Built {OUT_SPR}: {npages} pages (RGBA4), {nframes} unique frames, {nanims} anims, {nnames} names ({sz_kb} KB)")
     if os.path.isdir(os.path.join(ROMFS_HD, "gfx")):
         dst_hd = os.path.join(ROMFS_HD, "gfx", "enemies_world.spr")

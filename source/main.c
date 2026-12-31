@@ -1490,7 +1490,7 @@ typedef struct {
 } Drop;
 
 #define MAX_ENEMIES 128
-#define MAX_DROPS   48
+#define MAX_DROPS   96
 #define MAX_PARTS   96
 #define MAX_PROJ    16
 static Enemy g_enemies[MAX_ENEMIES];
@@ -3656,8 +3656,6 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
 #ifdef __HOST__
         HMET.enemiesKilled++;
 #endif
-        P.shards += e->shardDrop;
-        if (e->shardDrop > 0) g_currencyT = 4.0f;
         if (e->kind == EK_BOSS) {
             e->life = ES_BOSS_DYING;
             e->timer = 0.45f; e->animT = 0;
@@ -3678,14 +3676,33 @@ static void damage_enemy(Enemy *e, int dmg, bool isSilkSkill, float kbX, float k
             e->vx = (kbX >= 0 ? 1.0f : -1.0f) * 9.5f;
             e->vy = 9.0f;
             e->animT = 0;
-            burst_parts(e->x, e->y, 16, 9.0f, 0.45f, 3.0f, 15.0f, 150, 225, 125);
+            g_hitstopT = 0.045f;
+            /* Species-matched death VFX & blood/silk particles */
+            bool isVoid   = (strstr(e->name, "Abyss") || strstr(e->name, "Shadow") || strstr(e->name, "Black_Thread") || strstr(e->name, "Gloom"));
+            bool isMoss   = (!strncmp(R.id, "tut_", 4) || strstr(e->name, "Moss"));
+            bool isHaunt  = (strstr(e->name, "Pilgrim") || strstr(e->name, "Song") || strstr(e->name, "Weaver") || strstr(e->name, "Lace") || strstr(e->name, "Bell"));
+            u8 pr = 235, pg = 185, pb = 115;
+            if (isMoss)       { pr = 150; pg = 225; pb = 125; }
+            else if (isHaunt) { pr = 245; pg = 240; pb = 218; }
+            else if (isVoid)  { pr =  75; pg =  65; pb =  98; }
+            vfx_spawn(isVoid ? "shade_" : "death_fx_", 4, e->x, e->y + 0.5f, 0.42f, 0.65f, 1.35f, false, true);
+            burst_parts(e->x, e->y, 16, 9.0f, 0.45f, 3.0f, 15.0f, pr, pg, pb);
             ss_audio_sfx("enemy_die");
+            /* Physical bouncing Rosaries (kind = 0) */
             int ndrop = e->geoDrop > 0 ? (e->geoDrop > 8 ? 8 : e->geoDrop) : 0;
             if (ndrop > 0) {
                 int base = e->geoDrop / ndrop;
                 int rem  = e->geoDrop % ndrop;
                 for (int r = 0; r < ndrop; r++)
                     spawn_drop_val(0, e->x, e->y, (r - ndrop * 0.5f) * 2.2f, 6.0f + (r & 1) * 2.5f, base + (r < rem ? 1 : 0));
+            }
+            /* Physical bouncing Shell Shards (kind = 4, world_shard) */
+            int ns = e->shardDrop > 0 ? (e->shardDrop > 6 ? 6 : e->shardDrop) : 0;
+            if (ns > 0) {
+                int sbase = e->shardDrop / ns;
+                int srem  = e->shardDrop % ns;
+                for (int s = 0; s < ns; s++)
+                    spawn_drop_val(4, e->x, e->y + 0.2f, (s - ns * 0.5f) * 2.4f + 0.8f, 6.8f + (s & 1) * 2.6f, sbase + (s < srem ? 1 : 0));
             }
             // Authentic Aspid Collector mossberry drop in bone_01b / bone_05b / bonegrave / bonetown!
             if (e->kind == EK_FLY &&
@@ -3909,13 +3926,28 @@ static void update_enemies(float dt) {
                 memset(g_bossRocks, 0, sizeof g_bossRocks);
                 g_shakeT = 0.45f;
                 g_hitstopT = 0.12f;
-                // Explode into 3 real Mossbone Mother chunks + 12 bouncing rosaries!
-                spawn_drop(1, e->x - 0.8f, e->y + 0.6f, -7.5f, 11.0f);
-                spawn_drop(2, e->x,        e->y + 1.0f,  1.5f, 13.0f);
-                spawn_drop(3, e->x + 0.8f, e->y + 0.4f,  8.0f, 10.0f);
-                for (int r = 0; r < 12; r++) {
-                    float a = -6.0f + (float)r * 1.1f;
-                    spawn_drop(0, e->x, e->y, a, 7.0f + (r % 4) * 2.2f);
+                // Only Mossbone Mother explodes into green moss chunks; all bosses burst silk/gold particles + rosaries + shards!
+                if (e->bossType == 0) {
+                    spawn_drop(1, e->x - 0.8f, e->y + 0.6f, -7.5f, 11.0f);
+                    spawn_drop(2, e->x,        e->y + 1.0f,  1.5f, 13.0f);
+                    spawn_drop(3, e->x + 0.8f, e->y + 0.4f,  8.0f, 10.0f);
+                }
+                burst_parts(e->x, e->y + 0.6f, 28, 12.0f, 0.65f, 3.6f, 10.0f, 255, 240, 198);
+                int bGeo = e->geoDrop > 0 ? e->geoDrop : 24;
+                int bnd = bGeo > 12 ? 12 : bGeo;
+                int bbase = bGeo / bnd, brem = bGeo % bnd;
+                for (int r = 0; r < bnd; r++) {
+                    float a = -6.0f + (float)r * (12.0f / (float)bnd);
+                    spawn_drop_val(0, e->x, e->y, a, 7.0f + (r % 4) * 2.2f, bbase + (r < brem ? 1 : 0));
+                }
+                int bSh = e->shardDrop > 0 ? e->shardDrop : (e->bossType != 0 ? 4 : 0);
+                if (bSh > 0) {
+                    int bsnd = bSh > 6 ? 6 : bSh;
+                    int bsbase = bSh / bsnd, bsrem = bSh % bsnd;
+                    for (int s = 0; s < bsnd; s++) {
+                        float a = -5.0f + (float)s * (10.0f / (float)bsnd);
+                        spawn_drop_val(4, e->x, e->y + 0.4f, a, 8.2f + (s % 3) * 2.0f, bsbase + (s < bsrem ? 1 : 0));
+                    }
                 }
                 ss_audio_bgm("romfs:/audio/bgm_win.ogg", false, 0.65f);
             }
@@ -5655,20 +5687,48 @@ static void draw_enemy(const Enemy *e, float cx, float cy) {
                 }
             }
         }
+        bool isDead = (e->life == ES_DYING_AIR || e->life == ES_DEAD_LAND);
+        bool usedDeathSpr = false;
+        if (isDead && key[0]) {
+            char dkey[36];
+            snprintf(dkey, sizeof dkey, "d:%.29s", key);
+            int dai = spr_anim(&S_ENEMY_WORLD, dkey);
+            if (dai < 0) {
+                size_t bestLen = 0;
+                for (int i = 0; i < S_ENEMY_WORLD.nanims; i++) {
+                    const char *nm = S_ENEMY_WORLD.anims[i].name;
+                    if (nm[0] != 'd' || nm[1] != ':') continue;
+                    size_t nl = strlen(nm + 2);
+                    if (nl >= 4 && strncmp(key, nm + 2, nl) == 0 && (key[nl] == 0 || key[nl] == '_') && nl > bestLen) {
+                        bestLen = nl;
+                        dai = i;
+                    }
+                }
+            }
+            if (dai >= 0) {
+                const Anim *dan = &S_ENEMY_WORLD.anims[dai];
+                int dfi = (e->life == ES_DEAD_LAND)
+                    ? S_ENEMY_WORLD.animFrames[dan->first + dan->count - 1]
+                    : S_ENEMY_WORLD.animFrames[dan->first];
+                wfi = dfi;
+                usedDeathSpr = true;
+            }
+        }
         if (wfi >= 0) {
             const Frame *ef = &S_ENEMY_WORLD.frames[wfi];
             float drawY = sy;
-            if (e->kind == EK_CRAWLER || (e->kind == EK_BOSS && boss_is_grounded(e))) {
+            if (e->kind == EK_CRAWLER || (e->kind == EK_BOSS && boss_is_grounded(e)) || (usedDeathSpr && e->life == ES_DEAD_LAND)) {
                 drawY = sy + 9.5f - (float)ef->h * 0.5f;
             } else if (e->life == ES_ALIVE && e->kind == EK_FLY) {
                 drawY = sy + sinf(e->animT * 6.0f) * 1.8f;
             }
-            bool deadFlip = (e->life == ES_DYING_AIR || e->life == ES_DEAD_LAND);
+            bool deadFlip = isDead && !usedDeathSpr;
             const C2D_ImageTint *dTint = useTint;
             C2D_ImageTint corpseTint;
-            if (deadFlip && e->flashT <= 0) {
-                u8 al = (e->life == ES_DEAD_LAND && e->timer < 1.0f) ? (u8)(e->timer * 255.0f) : 235;
-                C2D_PlainImageTint(&corpseTint, C2D_Color32(155, 145, 165, al), 0.35f);
+            if (isDead && e->flashT <= 0) {
+                u8 al = (e->life == ES_DEAD_LAND && e->timer < 1.0f) ? (u8)(e->timer * 255.0f) : (usedDeathSpr ? 245 : 235);
+                if (usedDeathSpr) C2D_PlainImageTint(&corpseTint, C2D_Color32(215, 210, 220, al), 0.12f);
+                else              C2D_PlainImageTint(&corpseTint, C2D_Color32(155, 145, 165, al), 0.35f);
                 dTint = &corpseTint;
             }
             spr_draw_tinted_flip(&S_ENEMY_WORLD, wfi, sx, drawY, 0.5f, e->facing < 0, deadFlip, dTint);
