@@ -666,17 +666,24 @@ static int spr_named(const SpriteSet *s, const char *name) {
     return -1;
 }
 
-static void spr_draw_tinted_z(const SpriteSet *s, int fi, float x, float y, float z, bool flipX, const C2D_ImageTint *tint) {
+static void spr_draw_tinted_flip(const SpriteSet *s, int fi, float x, float y, float z, bool flipX, bool flipY, const C2D_ImageTint *tint) {
     if (fi < 0 || fi >= s->nframes) return;
     const Frame *f = &s->frames[fi];
-    if (!flipX) {
+    if (!flipX && !flipY) {
         C2D_DrawImageAt(f->img, floorf(x + f->ox), floorf(y + f->oy), z, tint, 1.0f, 1.0f);
-    } else {
-        Tex3DS_SubTexture ms = f->sub;
-        float tl = ms.left; ms.left = ms.right; ms.right = tl;
-        C2D_Image mi = { f->img.tex, &ms };
-        C2D_DrawImageAt(mi, floorf(x - (f->ox + f->w)), floorf(y + f->oy), z, tint, 1.0f, 1.0f);
+        return;
     }
+    Tex3DS_SubTexture ms = f->sub;
+    if (flipX) { float tl = ms.left; ms.left = ms.right; ms.right = tl; }
+    if (flipY) { float tt = ms.top;  ms.top  = ms.bottom; ms.bottom = tt; }
+    C2D_Image mi = { f->img.tex, &ms };
+    float dx = flipX ? floorf(x - (f->ox + f->w)) : floorf(x + f->ox);
+    float dy = flipY ? floorf(y - (f->oy + f->h)) : floorf(y + f->oy);
+    C2D_DrawImageAt(mi, dx, dy, z, tint, 1.0f, 1.0f);
+}
+
+static void spr_draw_tinted_z(const SpriteSet *s, int fi, float x, float y, float z, bool flipX, const C2D_ImageTint *tint) {
+    spr_draw_tinted_flip(s, fi, x, y, z, flipX, false, tint);
 }
 
 static void spr_draw_tinted(const SpriteSet *s, int fi, float x, float y, bool flipX, const C2D_ImageTint *tint) {
@@ -1762,13 +1769,14 @@ static int classify_boss_type(const char *room, const char *name) {
 
 static bool boss_is_grounded(const Enemy *e) {
     if (!e || e->kind != EK_BOSS) return false;
-    if (e->bossType == 1 || e->bossType == 2 || e->bossType == 3 || e->bossType == 6) return true;
-    if (e->bossType == 7) {
-        if (strstr(e->name, "Knight") || strstr(e->name, "Warrior") || strstr(e->name, "Judge") ||
-            strstr(e->name, "Guard")  || strstr(e->name, "Hunter")  || strstr(e->name, "Beast"))
-            return true;
-    }
-    return false;
+    if (e->bossType == 0 || e->bossType == 4 || e->bossType == 5) return false;
+    const char *n = e->name;
+    if (strstr(n, "Fly") || strstr(n, "Gull") || strstr(n, "Flea") || strstr(n, "Silk_Boss") ||
+        strstr(n, "Angel") || strstr(n, "Driller") || strstr(n, "Ball") || strstr(n, "Zap_Core") ||
+        strstr(n, "Thread_Core") || strstr(n, "Abyss_Mass") || strstr(n, "Roof_Crab") ||
+        strstr(n, "Mossbone") || strstr(n, "Moor") || strstr(n, "Splinter") || strstr(n, "Flower_Queen"))
+        return false;
+    return true;
 }
 
 static bool find_open_air(int *ix, int *iy) {
@@ -1880,8 +1888,7 @@ static void spawn_enemies_for_room(const char *id) {
                 int tries = 0;
                 while (room_solid(&R, ix, iy) && iy < R.h - 3 && tries++ < 24) iy++;
                 if (room_solid(&R, ix, iy) && !find_open_air(&ix, &iy)) continue;
-                tries = 0;
-                while (!room_solid(&R, ix, iy - 1) && iy > 2 && tries++ < 24) iy--;
+                while (!room_solid(&R, ix, iy - 1) && iy > 2) iy--;
                 if (room_solid(&R, ix, iy)) continue;
                 Enemy *e = &g_enemies[g_nEnemies++];
                 memset(e, 0, sizeof *e);
@@ -2366,7 +2373,7 @@ static const NpcDef NPCS[] = {
     { "belltown_room_pinsmith",   25.8f,  6.0f, "普林尼 (针匠)",   "Plinney (Pinmaster)","Plinney (Agujas)",  "Belltown",   "PINSMITH_QUEST_REPEAT",        true,  0.0f, 4, 14, 0,                   0 },
     { "bay_shop",                 18.4f,  5.0f, "海湾商人",        "Bay Shopkeeper",     "Mercader Bahía",    "Bay",        "BAY_SHOP_MEET",                true,  0.0f, 1, 15, 0,                   0 },
     /* Extended Authentic PC NPCs (verified coordinates & dedicated sprites from Unity scene/tk2d bundles) */
-    { "belltown_room_doctor",     25.9f,  6.6f, "雅纳碧医生",      "Doctor Yarnaby",     "Dra. Yarnaby",      "Belltown",   "DOCTOR_CURSE_FIX_OFFER",       false, 0.0f, 0, 16, 0,                   0 },
+    { "belltown_room_doctor",     25.9f,  4.0f, "雅纳碧医生",      "Doctor Yarnaby",     "Dra. Yarnaby",      "Belltown",   "DOCTOR_CURSE_FIX_OFFER",       false, 0.0f, 0, 16, 0,                   0 },
     { "bone_east_umbrella",       27.6f,  6.0f, "裁缝师",          "Seamstress",         "Costurera",         "Wilds",      "SEAMSTRESS_BROLLY_QUEST_OFFER",false, 0.0f, 0, 17, 0,                   0 },
     { "under_17",                 76.5f, 24.5f, "第十二建筑师",    "Twelfth Architect",  "Arquitecto XII",    "Under",      "ARCHITECT_SHOP_TALK_REPEAT",   true,  0.0f, 8, 18, 0,                   0 },
     { "peak_mask_maker",          19.7f,  5.0f, "面具制作师",      "Mask Maker",         "Forjador Máscaras", "Peak",       "MASK_MAKER_MEET",              false, 0.0f, 0, 19, 0,                   0 },
@@ -5656,7 +5663,15 @@ static void draw_enemy(const Enemy *e, float cx, float cy) {
             } else if (e->life == ES_ALIVE && e->kind == EK_FLY) {
                 drawY = sy + sinf(e->animT * 6.0f) * 1.8f;
             }
-            spr_draw_tinted(&S_ENEMY_WORLD, wfi, sx, drawY, e->facing < 0, useTint);
+            bool deadFlip = (e->life == ES_DYING_AIR || e->life == ES_DEAD_LAND);
+            const C2D_ImageTint *dTint = useTint;
+            C2D_ImageTint corpseTint;
+            if (deadFlip && e->flashT <= 0) {
+                u8 al = (e->life == ES_DEAD_LAND && e->timer < 1.0f) ? (u8)(e->timer * 255.0f) : 235;
+                C2D_PlainImageTint(&corpseTint, C2D_Color32(155, 145, 165, al), 0.35f);
+                dTint = &corpseTint;
+            }
+            spr_draw_tinted_flip(&S_ENEMY_WORLD, wfi, sx, drawY, 0.5f, e->facing < 0, deadFlip, dTint);
             if (e->flashT > 0.08f) extra_draw("hit_white", sx, drawY - 4.0f, 0.72f, 0.62f);
             return;
         }

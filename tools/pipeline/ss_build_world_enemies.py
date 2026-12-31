@@ -23,7 +23,7 @@ OUT_SPR = os.path.join(ROMFS, "gfx", "enemies_world.spr")
 ENEMIES_TXT = os.path.join(ROMFS, "rooms", "enemies.txt")
 
 BAD_COL_KW = ("tile", "ui_", "hud", "fx_", "particle", "grass", "deco", "clutter", "prompt", "font", "map_", "icon")
-BAD_FRAME_KW = ("fx", "blur", "particle", "gib", "corpse", "dead", "die", "death", "chunk", "bullet",
+BAD_FRAME_KW = ("_fx", "fx_", "blur", "particle", "gib", "corpse", "dead", "die", "death", "chunk", "bullet",
                 "shot", "projectile", "slash", "glow", "shadow", "trail", "dust", "smoke", "splat", "debris", "ragdoll",
                 "grab", "capture", "trapped", "struggle", "pull_up")
 PREF_FRAME_KW = ("walk", "fly", "idle", "patrol", "hover", "run", "move", "swim", "crawl", "stand", "0000", "0001")
@@ -260,7 +260,33 @@ def extract_anim_frames(env, tex_by_pid, mat_to_tex, col_pid, max_frames=4, max_
         if len(frames) >= 2:
             return frames
 
-    # Fallback: single best valid frame
+    # Fallback: if no non-BAD multi-frame group yielded >=2 good frames, try ALL groups (e.g. Bone Worm BlueTurret Cln)
+    all_groups = collections.defaultdict(list)
+    for idx, sdef in enumerate(sdefs):
+        mi = sdef.get("materialId", 0)
+        if mi >= len(mats):
+            continue
+        pref, num = anim_group_key(sdef.get("name", "") or "")
+        if pref:
+            all_groups[pref].append((num, idx, sdef))
+    cand_all = sorted(all_groups.items(), key=lambda kv: -len(kv[1]))
+    for pref, items in cand_all[:3]:
+        if len(items) < 2:
+            continue
+        items.sort(key=lambda x: (x[0], x[1]))
+        n = len(items)
+        pick_idxs = list(range(n)) if n <= max_frames else [int(round(i * (n - 1) / (max_frames - 1))) for i in range(max_frames)]
+        seen = set()
+        pick_idxs = [p for p in pick_idxs if not (p in seen or seen.add(p))]
+        frames = []
+        for pi in pick_idxs:
+            im = get_im(items[pi][2])
+            if is_good(im):
+                frames.append(im)
+        if len(frames) >= 2:
+            return frames
+
+    # Final fallback: single best valid frame
     scored_single.sort(key=lambda x: (x[0], x[1]))
     for _, _, sdef in scored_single[:12]:
         im = get_im(sdef)
@@ -399,7 +425,7 @@ def main():
         shutil.copy2(OUT_SPR, dst_hd)
         print(f"Synced to {dst_hd}")
     # Check key tutorial/early enemies
-    for k in ("bone_thumper", "bone_roller", "bone_goomba", "bone_hunter", "bone_flyer", "pilgrim_01", "pilgrim_03", "mite", "mite_heavy", "crow"):
+    for k in ("bone_thumper", "bone_roller", "bone_goomba", "bone_hunter", "bone_flyer", "dock_bomber", "bone_worm_blueturret", "mite", "mite_heavy", "crow"):
         if k in key_fids:
             f0 = unique_frames[key_fids[k][0]][0]
             print(f"  check {k:16s}: OK {len(key_fids[k])}f {f0.size}")
